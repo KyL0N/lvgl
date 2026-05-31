@@ -8,7 +8,32 @@
 		"url": "https://github.com/lvgl/lvgl.git"
 	},
 	"build": {
-		"includeDir": "."
+		"includeDir": ".",
+		"srcDir": "src",
+		"srcFilter": [
+			"+<*>",
+			"-<demos/>",
+			"-<examples/>",
+			"-<debugging/>",
+			"-<drivers/>",
+			"-<libs/>",
+			"+<libs/bin_decoder/>",
+			"-<draw/dma2d/>",
+			"-<draw/espressif/>",
+			"-<draw/eve/>",
+			"-<draw/nanovg/>",
+			"-<draw/nema_gfx/>",
+			"-<draw/nxp/>",
+			"-<draw/opengles/>",
+			"-<draw/renesas/>",
+			"-<draw/sdl/>",
+			"-<draw/vg_lite/>",
+			"-<draw/convert/helium/>",
+			"-<draw/convert/neon/>",
+			"-<draw/sw/blend/helium/>",
+			"-<draw/sw/blend/neon/>",
+			"-<draw/sw/blend/riscv_v/>"
+		]
 	},
 	"license": "MIT",
 	"homepage": "https://lvgl.io",
