@@ -15,6 +15,7 @@
 #include "../demo/custom_widgets.h"
 #include "../desktop/desktop.h"
 #include "../desktop/desktop_vm.h"
+#include "../desktop/desk_wm.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1176,6 +1177,260 @@ static void test_json_csv(void)
 }
 
 /* ---- 22. 桌面：一份 ViewModel 三种外壳 ---- */
+/* ---- 22b. 窗口管理器核心逻辑（纯逻辑，不建任何界面） ---- */
+static void test_wm_core(void)
+{
+    printf("test_wm_core\n");
+
+    desk_wm_init();
+
+    /* 工作区 = 屏幕挖掉顶部菜单栏和底部 Dock */
+    lv_area_t area = {0, 28, 1279, 739};
+    desk_wm_set_workarea(&area);
+
+    /* ---- 1. spawn：同一应用可以开多个实例 ---- */
+    int32_t w1 = desk_wm_spawn(DESK_APP_WEATHER);
+    int32_t w2 = desk_wm_spawn(DESK_APP_WEATHER);
+    int32_t w3 = desk_wm_spawn(DESK_APP_MARKETS);
+    CHECK(w1 >= 0 && w2 >= 0 && w3 >= 0, "spawn should succeed");
+    CHECK(w1 != w2 && w2 != w3 && w1 != w3, "each window gets its own slot");
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 3);
+    CHECK_STR(desk_wm_title(w1), "Weather");
+    CHECK_STR(desk_wm_title(w2), "Weather 2");        /* 同应用第二个实例带序号 */
+    CHECK_STR(desk_wm_title(w3), "Markets");
+    CHECK_STR(lv_subject_get_string(desk_wm_title_subject(w2)), "Weather 2");
+    CHECK_INT(lv_subject_get_int(desk_wm_app_subject(w2)), DESK_APP_WEATHER);
+    CHECK_INT(lv_subject_get_int(desk_wm_open_subject(w2)), 1);
+    CHECK_INT(lv_subject_get_int(desk_wm_visible_subject(w2)), 1);
+    CHECK(desk_wm_get(w1)->frame.x1 != desk_wm_get(w2)->frame.x1, "new windows should cascade");
+
+    /* 多实例真正的意义：改一个的几何，另一个纹丝不动 */
+    lv_area_t f1 = desk_wm_get(w1)->frame;
+    lv_area_t moved = {300, 200, 300 + 400 - 1, 200 + 300 - 1};
+    desk_wm_set_frame(w2, &moved);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, 300);
+    CHECK_INT(desk_wm_get(w1)->frame.x1, f1.x1);
+    CHECK_INT(desk_wm_get(w1)->frame.y1, f1.y1);
+
+    /* ---- 2. 焦点与层级 ---- */
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w3);           /* 最后开的拿焦点 */
+    CHECK_INT(lv_subject_get_int(desk_wm_focus_subject(w3)), 1);
+    CHECK_INT(lv_subject_get_int(desk_wm_focus_subject(w1)), 0);
+    CHECK_INT(desk_wm_z_of(w3), 2);
+
+    desk_wm_focus(w1);
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w1);
+    CHECK_INT(lv_subject_get_int(desk_wm_focus_subject(w3)), 0);   /* 旧焦点被清掉 */
+    CHECK_INT(desk_wm_z_of(w1), 2);                                /* 焦点窗置顶 */
+    CHECK_INT(desk_wm_z_count(), 3);
+
+    /* z-order 必须是个排列：无重复、无空洞、正反查一致 */
+    int  seen[DESK_WIN_MAX] = {0};
+    bool z_ok = true;
+    for(uint32_t i = 0; i < desk_wm_z_count(); i++) {
+        int32_t id = desk_wm_at_z(i);
+        if(id < 0 || id >= DESK_WIN_MAX || seen[id]) z_ok = false;
+        else seen[id] = 1;
+        if(desk_wm_z_of(id) != (int32_t)i) z_ok = false;
+    }
+    CHECK(z_ok, "z-order must be a permutation with no duplicates");
+    CHECK_INT(desk_wm_at_z(desk_wm_z_count()), -1);
+
+    /* 关掉焦点窗，焦点自动落到剩下最上面那个 */
+    desk_wm_close(w1);
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 2);
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w3);
+    CHECK_INT(lv_subject_get_int(desk_wm_open_subject(w1)), 0);
+    CHECK(desk_wm_get(w1) == NULL, "closed window has no record");
+    CHECK_INT(desk_wm_z_count(), 2);
+
+    /* ---- 3. 最小化：藏起来但还活着 ---- */
+    desk_wm_minimize(w3);
+    CHECK_INT(lv_subject_get_int(desk_wm_open_subject(w3)), 1);      /* Dock 上还有指示点 */
+    CHECK_INT(lv_subject_get_int(desk_wm_visible_subject(w3)), 0);   /* 但壳被藏起来 */
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 2);
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w2);             /* 焦点让出去 */
+    desk_wm_focus(w3);
+    CHECK_INT(lv_subject_get_int(desk_wm_visible_subject(w3)), 1);
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w3);
+
+    /* ---- 4. 最大化 -> 还原，几何逐字段回到原样 ---- */
+    lv_area_t before = desk_wm_get(w2)->frame;
+    desk_wm_toggle_zoom(w2);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_MAXIMIZED);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, area.x1);
+    CHECK_INT(desk_wm_get(w2)->frame.y1, area.y1);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, area.x2);
+    CHECK_INT(desk_wm_get(w2)->frame.y2, area.y2);
+    desk_wm_toggle_zoom(w2);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_NORMAL);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, before.x1);
+    CHECK_INT(desk_wm_get(w2)->frame.y1, before.y1);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, before.x2);
+    CHECK_INT(desk_wm_get(w2)->frame.y2, before.y2);
+
+    /* ---- 5. 贴边：目标矩形与命中判定 ---- */
+    lv_area_t t;
+    desk_wm_snap_target(DESK_SNAP_LEFT, &t);
+    CHECK_INT(t.x1, 0);
+    CHECK_INT(t.x2, 639);
+    CHECK_INT(t.y1, 28);
+    CHECK_INT(t.y2, 739);
+    desk_wm_snap_target(DESK_SNAP_RIGHT, &t);
+    CHECK_INT(t.x1, 640);
+    CHECK_INT(t.x2, 1279);
+    desk_wm_snap_target(DESK_SNAP_TOP, &t);
+    CHECK_INT(t.x1, 0);
+    CHECK_INT(t.x2, 1279);
+    CHECK_INT(t.y1, 28);
+
+    CHECK_INT(desk_wm_snap_at(2, 400), DESK_SNAP_LEFT);
+    CHECK_INT(desk_wm_snap_at(1277, 400), DESK_SNAP_RIGHT);
+    CHECK_INT(desk_wm_snap_at(640, 30), DESK_SNAP_TOP);
+    CHECK_INT(desk_wm_snap_at(2, 30), DESK_SNAP_TOP);        /* 角落上顶边优先 */
+    CHECK_INT(desk_wm_snap_at(640, 400), DESK_SNAP_NONE);
+
+    /* 连着贴左再贴右，还原点不能被冲掉 */
+    lv_area_t pre_snap = desk_wm_get(w2)->frame;
+    desk_wm_apply_snap(w2, DESK_SNAP_LEFT);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_TILED_LEFT);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, 639);
+    desk_wm_apply_snap(w2, DESK_SNAP_RIGHT);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_TILED_RIGHT);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, 640);
+    desk_wm_apply_snap(w2, DESK_SNAP_NONE);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_NORMAL);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, pre_snap.x1);
+    CHECK_INT(desk_wm_get(w2)->frame.y1, pre_snap.y1);
+
+    /* ---- 6. 钳制：最小尺寸、最大尺寸、拖出屏幕 ---- */
+    lv_area_t tiny = {500, 300, 509, 309};
+    desk_wm_set_frame(w2, &tiny);
+    CHECK_INT(lv_area_get_width(&desk_wm_get(w2)->frame), DESK_WIN_MIN_W);
+    CHECK_INT(lv_area_get_height(&desk_wm_get(w2)->frame), DESK_WIN_MIN_H);
+
+    lv_area_t huge = {0, 0, 4000, 4000};
+    desk_wm_set_frame(w2, &huge);
+    CHECK_INT(lv_area_get_width(&desk_wm_get(w2)->frame), lv_area_get_width(&area));
+    CHECK_INT(lv_area_get_height(&desk_wm_get(w2)->frame), lv_area_get_height(&area));
+
+    /* 拖到工作区外面：左边至少留 DESK_WIN_KEEP_VISIBLE 像素 */
+    lv_area_t off = {-5000, 5000, -5000 + 399, 5000 + 299};
+    desk_wm_set_frame(w2, &off);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, area.x1 + DESK_WIN_KEEP_VISIBLE - 1);
+    CHECK(desk_wm_get(w2)->frame.y1 <= area.y2 - DESK_WIN_KEEP_VISIBLE + 1,
+          "title bar must stay reachable");
+
+    /* 标题栏不许钻到菜单栏底下，否则再也拖不出来 */
+    lv_area_t above = {200, -300, 200 + 399, -300 + 299};
+    desk_wm_set_frame(w2, &above);
+    CHECK_INT(desk_wm_get(w2)->frame.y1, area.y1);
+
+    int32_t rev = lv_subject_get_int(&desk_wm_geom_rev);
+    desk_wm_set_frame(w2, &above);
+    CHECK(lv_subject_get_int(&desk_wm_geom_rev) > rev, "commit must bump the geometry revision");
+
+    desk_wm_set_snap_hint(DESK_SNAP_LEFT);
+    CHECK_INT(lv_subject_get_int(&desk_wm_snap_hint), DESK_SNAP_LEFT);
+    desk_wm_set_snap_hint(DESK_SNAP_NONE);
+
+    /* ---- 7. 改分辨率后，没有一个窗口会失联 ---- */
+    desk_wm_apply_snap(w3, DESK_SNAP_TOP);
+
+    /* 先把窗口拖到大屏幕的右下角 —— 缩屏之后它正好会落在新工作区外面 */
+    lv_area_t corner = {1100, 600, 1100 + 399, 600 + 299};
+    desk_wm_set_frame(w2, &corner);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, 1100);
+    CHECK(desk_wm_get(w2)->frame.x2 > area.x2, "a hand-dragged window may hang off the edge");
+
+    lv_area_t small = {0, 24, 639, 343};       /* 比原来窄一半、矮一半还多 */
+    desk_wm_set_workarea(&small);
+
+    /* 用户自己拖出屏幕是正常操作，分辨率变小把窗口甩出去则是 bug：
+     * 用户什么都没干，窗口自己跑了。所以这里断言的是"完整落在工作区内" */
+    bool all_inside = true;
+    for(int32_t i = 0; i < DESK_WIN_MAX; i++) {
+        const desk_win_t * w = desk_wm_get(i);
+        if(w == NULL) continue;
+        if(w->frame.x1 < small.x1 || w->frame.y1 < small.y1) all_inside = false;
+        if(w->frame.x2 > small.x2 || w->frame.y2 > small.y2) all_inside = false;
+    }
+    CHECK(all_inside, "every window must sit fully inside the workarea after a resolution change");
+    CHECK_INT(desk_wm_get(w3)->frame.x2, small.x2);    /* 最大化的跟着工作区一起长 */
+    CHECK_INT(desk_wm_get(w3)->frame.y2, small.y2);
+
+    /* 还原点也得跟着钳：不然从最大化还原回去，会落回那个已经不存在的大屏幕上 */
+    desk_wm_toggle_zoom(w3);
+    CHECK_INT(desk_wm_get(w3)->state, DESK_WIN_NORMAL);
+    CHECK(desk_wm_get(w3)->frame.x1 >= small.x1 && desk_wm_get(w3)->frame.x2 <= small.x2,
+          "restored frame must land inside the new workarea");
+    CHECK(desk_wm_get(w3)->frame.y1 >= small.y1 && desk_wm_get(w3)->frame.y2 <= small.y2,
+          "restored frame must fit the new workarea");
+    desk_wm_apply_snap(w3, DESK_SNAP_TOP);             /* 摆回最大化，后面的断言依赖它 */
+
+    /* ---- 8. 布局模式：分屏看一眼再切回来，手摆的位置还在 ---- */
+    lv_area_t f_before = desk_wm_get(w2)->frame;
+    desk_wm_set_layout(DESK_LAYOUT_SPLIT);
+    CHECK_INT(lv_subject_get_int(&desk_wm_layout), DESK_LAYOUT_SPLIT);
+    int32_t top = desk_wm_at_z(desk_wm_z_count() - 1);
+    CHECK_INT(desk_wm_get(top)->frame.x1, small.x1);
+    CHECK_INT(desk_wm_get(top)->frame.x2, small.x1 + lv_area_get_width(&small) / 2 - 1);
+    desk_wm_set_layout(DESK_LAYOUT_FLOATING);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, f_before.x1);
+    CHECK_INT(desk_wm_get(w2)->frame.y1, f_before.y1);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, f_before.x2);
+    CHECK_INT(desk_wm_get(w2)->frame.y2, f_before.y2);
+
+    /* 平铺模式下窗口数变了要重铺：只剩一个就铺满 */
+    desk_wm_set_layout(DESK_LAYOUT_SPLIT);
+    desk_wm_minimize(w3);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, small.x2);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_MAXIMIZED);
+
+    /* 切回浮动时，最小化的窗口不能被顺手"还原"出来 */
+    desk_wm_set_layout(DESK_LAYOUT_FLOATING);
+    CHECK_INT(desk_wm_get(w3)->state, DESK_WIN_MINIMIZED);
+    CHECK_INT(lv_subject_get_int(desk_wm_visible_subject(w3)), 0);
+    desk_wm_focus(w3);                                  /* 从 Dock 点回来 */
+    CHECK_INT(desk_wm_get(w3)->state, DESK_WIN_NORMAL);
+    CHECK_INT(lv_subject_get_int(desk_wm_visible_subject(w3)), 1);
+
+    /* ---- 9. 窗口池满：拒绝，而不是覆盖 ---- */
+    while(desk_wm_spawn(DESK_APP_SYSTEM) >= 0) { }
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), DESK_WIN_MAX);
+    CHECK_INT(desk_wm_spawn(DESK_APP_SYSTEM), -1);
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), DESK_WIN_MAX);
+    CHECK_INT(desk_wm_z_count(), DESK_WIN_MAX);
+
+    /* ---- 10. 收尾与非法输入 ---- */
+    desk_wm_close_all();
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 0);
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), -1);
+    CHECK_INT(desk_wm_z_count(), 0);
+
+    desk_wm_close(-1);
+    desk_wm_focus(DESK_WIN_MAX + 3);
+    desk_wm_minimize(99);
+    desk_wm_set_frame(-2, &f_before);
+    desk_wm_toggle_zoom(0);                     /* 空槽位，应该什么也不做 */
+    CHECK(desk_wm_open_subject(-1) == NULL, "out-of-range id yields no subject");
+    CHECK(!desk_wm_is_open(0), "pool is empty");
+    CHECK_STR(desk_wm_title(0), "");
+
+    desk_wm_deinit();
+
+    /* ---- 11. 窄工作区：新窗口直接铺满（顺带验证 deinit 之后还能再 init） ---- */
+    desk_wm_init();
+    lv_area_t narrow = {0, 24, 359, 639};
+    desk_wm_set_workarea(&narrow);
+    int32_t p = desk_wm_spawn(DESK_APP_SYSTEM);
+    CHECK(p >= 0, "spawn should work after re-init");
+    CHECK_INT(desk_wm_get(p)->state, DESK_WIN_MAXIMIZED);
+    CHECK_INT(desk_wm_get(p)->frame.x2, narrow.x2);
+    CHECK_INT(desk_wm_get(p)->frame.y2, narrow.y2);
+    desk_wm_deinit();
+}
+
 static void test_desktop_shells(void)
 {
     printf("test_desktop_shells\n");
@@ -1345,6 +1600,7 @@ int main(void)
     test_computed_int2();
     test_responsive();
     test_json_csv();
+    test_wm_core();
     test_desktop_shells();
     test_modal();
     test_modal_focus_trap();
