@@ -181,7 +181,7 @@ ui_mvvm/
 ├── ui_json.h/.c           够用就好的 JSON / CSV 取值器
 ├── demo/                  MVVM 示例 + 自定义控件模板样板
 ├── desktop/               桌面示例：macOS 风格虚拟窗口管理器 + 真实公开 API
-└── test/ui_mvvm_test.c    无显示器自检（362 项断言）
+└── test/ui_mvvm_test.c    无显示器自检（380 项断言）
 ```
 
 ## 六大模块
@@ -566,15 +566,15 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**362 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
-自定义控件模板、窗口管理逻辑（含模拟指针设备的拖拽 commit）和两个完整示例，
+**380 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
+自定义控件模板、窗口管理逻辑（含模拟指针设备的拖拽 commit）、主题换肤和两个完整示例，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 362/362 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 362/362 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 380/380 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 380/380 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -671,8 +671,13 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 而拖拽期间也不会有 60 次观察者链调用和 60 次布局重算。把这两类状态混为一谈，
 是这类系统写崩的主因。
 
+它同时也是一套**设计系统**的落地：颜色按角色命名（`DESK_COLOR_LABEL_SECONDARY`
+而不是 `DESK_GRAY_70`）、同一个 token 在明暗两套外观下解析成不同的值、
+强调色用户可选，全部走共享 `lv_style_t`。于是换外观**不重建任何控件** ——
+窗口位置、滚动位置、正在跑的请求全都留着。
+
 ```bash
-./build/ui_mvvm/ui_desktop_shot out ui_mvvm/desktop/fixtures   # 离线，导出七张截图
+./build/ui_mvvm/ui_desktop_shot out ui_mvvm/desktop/fixtures   # 离线，导出九张截图
 ```
 
 详见 [desktop/README.md](desktop/README.md)。
@@ -709,6 +714,12 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 公共属性：`.w .h .x .y .align .grow .pad .gap .radius .border_w .bg .border .text_color
 .font .style .hidden .transparent .clickable .no_scroll .show_when .hide_when .disable_when
 .show_if/.show_if_eq .enable_if/.enable_if_eq .disable_if/.disable_if_eq .ref .init/.init_ud`
+
+> **`.bg` / `.color` 和 `.style` 不要写同一个属性。** 前者设的是局部样式，
+> 优先级高于 `.style` 挂上的共享样式。要能换肤就只用 `.style`；
+> 局部样式是建树时写死的快照，主题变了它不会动，而且不会报错，只会安静地不生效。
+> 另外，给了 `.style` 的容器不再被强制"视觉透明"（否则共享样式会被盖掉），
+> 所以该样式需要自己把用不到的边框、内边距清掉。
 
 ### 自定义控件模板
 

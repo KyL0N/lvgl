@@ -12,10 +12,6 @@ extern "C" {
 
 #include "desktop_vm.h"
 
-/** 菜单栏与 Dock 的高度（设计稿像素，实际过 UI_SP 缩放） */
-#define DESK_MENUBAR_H 28
-#define DESK_DOCK_H    68
-
 /** 顶部菜单栏。左边应用名和菜单项，右边天气和时钟 */
 void desk_chrome_menubar(lv_obj_t * ui_parent);
 

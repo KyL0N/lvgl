@@ -377,9 +377,17 @@ UI_WIDGET_CREATE(Dialog)
         max_w = vw80 > 0 ? vw80 : 260;      /* 没启用 ui_responsive 时给个合理默认值 */
     }
 
-    UI_VBOX(.w = max_w, .pad = 16, .gap = 12, .radius = 12,
-            .bg = props->bg ? props->bg : UI_RGB(0x22222E), .ref = &root) {
+    /* 给了 `.style` 就把外观整个交给它，底色和圆角都不再本地设 ——
+     * 局部样式优先级更高，这里要是硬写一个底色，共享样式就换不动了，
+     * 弹窗会成为唯一一处换肤换不到的地方 */
+    ui_color_t panel_bg = props->bg;
+    if(!ui_color_is_set(panel_bg) && props->style == NULL) panel_bg = UI_RGB(0x22222E);
 
+    UI_VBOX(.w = max_w, .pad = 16, .gap = 12, .radius = props->style ? 0 : 12,
+            .bg = panel_bg, .style = props->style, .ref = &root) {
+
+        /* `.title_color` 不填就不设局部色，标题于是继承面板的文字色 ——
+         * 这样共享样式换了文字色，标题会跟着变 */
         if(props->title || props->title_bind) {
             UI_LABEL(.text = props->title, .bind = props->title_bind,
                      .color = props->title_color, .w = UI_FILL,

@@ -19,6 +19,7 @@
 #include "../desktop/desk_wm_view.h"
 #include "../desktop/desk_chrome.h"
 #include "../desktop/desk_apps.h"
+#include "../desktop/desk_theme.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +88,11 @@ static void pump(uint32_t ms)
         lv_timer_handler();
         usleep(2000);
     } while(tick_get_cb() < end);
+
+    /* 收尾一次：循环里最后一次 handler 是在截止时刻**之前**跑的，
+     * 机器一忙就可能早出来一大截，那时候动画还没被判定结束。
+     * 补这一下，"泵够时间 = 动画一定跑完"才真的成立 */
+    lv_timer_handler();
 }
 
 /**********************
@@ -142,6 +148,15 @@ static lv_obj_t * find_label_with_text(lv_obj_t * parent, const char * text)
     return NULL;
 }
 
+/** 感知亮度，用来断言"深色外观下文字比底色亮"这类关系 */
+static int32_t ui_color_luma(ui_color_t c)
+{
+    int32_t r = (int32_t)((c >> 16) & 0xFF);
+    int32_t g = (int32_t)((c >> 8) & 0xFF);
+    int32_t b = (int32_t)(c & 0xFF);
+    return (r * 299 + g * 587 + b * 114) / 1000;
+}
+
 /*--------------------------------
  * 模拟鼠标
  *
@@ -162,10 +177,21 @@ static void sim_read_cb(lv_indev_t * indev, lv_indev_data_t * data)
     data->state = sim_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-/** indev 定时器周期是 30ms，泵 50ms 保证它至少被读一次 */
+/**
+ * 直接驱动一次读取，而不是"泵够久，等 indev 定时器自己转"。
+ *
+ * 后者看着能用，其实是个和机器负载赌运气的测试：`pump()` 靠墙上时钟退出，
+ * 机器一忙，整个窗口期里 `lv_timer_handler()` 可能只跑到一次，而那一次
+ * indev 定时器恰好还没到期 —— 于是这一步鼠标事件根本没发出去，
+ * 后面的断言全线崩。实测在并行构建的负载下复现过一次。
+ *
+ * `lv_indev_read()` 是公开 API，就是那个定时器回调里调的东西。直接调它，
+ * 一次输入就是一次读取，和时间彻底无关。
+ */
 static void sim_settle(void)
 {
-    pump(50);
+    lv_indev_read(sim_indev);
+    lv_timer_handler();
 }
 
 static void mouse_move(int32_t x, int32_t y)
@@ -1545,6 +1571,104 @@ static void test_wm_core(void)
     desk_wm_deinit();
 }
 
+/* ---- 21b. 主题：换外观/换强调色是就地重绘，不重建 ---- */
+static void test_theme(void)
+{
+    printf("test_theme\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_display_t * disp = lv_display_get_default();
+    lv_display_set_resolution(disp, 1280, 720);
+    ui_responsive_init(disp);
+    desk_theme_init();
+    desktop_vm_init();
+    desk_wm_init();
+    desktop_create(scr);
+    pump(60);
+
+    /* ---- 1. 同一个角色在两套外观下解析成不同的值 ---- */
+    CHECK_INT(lv_subject_get_int(&desk_appearance), DESK_APPEARANCE_DARK);
+    ui_color_t label_dark  = desk_color(DESK_COLOR_LABEL);
+    ui_color_t window_dark = desk_color(DESK_COLOR_WINDOW_BG);
+
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_LIGHT);
+    CHECK(desk_color(DESK_COLOR_LABEL) != label_dark, "label colour must follow the appearance");
+    CHECK(desk_color(DESK_COLOR_WINDOW_BG) != window_dark, "surfaces must follow the appearance");
+
+    /* 浅色外观下正文该是深的，深色外观下该是浅的 —— 不然层次就反了 */
+    CHECK(ui_color_luma(desk_color(DESK_COLOR_LABEL)) <
+          ui_color_luma(desk_color(DESK_COLOR_WINDOW_BG)),
+          "light appearance needs dark text on a light surface");
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_DARK);
+    CHECK(ui_color_luma(desk_color(DESK_COLOR_LABEL)) >
+          ui_color_luma(desk_color(DESK_COLOR_WINDOW_BG)),
+          "dark appearance needs light text on a dark surface");
+
+    /* 三级文字必须真的分出层次，否则"角色"就只是三个名字 */
+    CHECK(desk_color(DESK_COLOR_LABEL) != desk_color(DESK_COLOR_LABEL_SECONDARY),
+          "label and secondary label must differ");
+    CHECK(desk_color(DESK_COLOR_LABEL_SECONDARY) != desk_color(DESK_COLOR_LABEL_TERTIARY),
+          "secondary and tertiary label must differ");
+
+    /* ---- 2. 强调色是用户可选的，且跟着外观走 ---- */
+    ui_color_t blue = desk_color(DESK_COLOR_ACCENT);
+    lv_subject_set_int(&desk_accent, DESK_ACCENT_GREEN);
+    CHECK(desk_color(DESK_COLOR_ACCENT) != blue, "accent must follow desk_accent");
+    CHECK_STR(desk_accent_name(DESK_ACCENT_GREEN), "Green");
+    lv_subject_set_int(&desk_accent, DESK_ACCENT_BLUE);
+    CHECK_INT(desk_color(DESK_COLOR_ACCENT), blue);
+
+    /* ---- 3. 换肤是就地重绘：控件不重建，窗口状态全留着 ---- */
+    int32_t id = desk_wm_spawn(DESK_APP_WEATHER);
+    pump(260);
+    lv_obj_t * shell = shell_of(id);
+    CHECK(shell != NULL, "window shell missing");
+
+    lv_area_t frame_before = desk_wm_get(id)->frame;
+    lv_color_t bg_before = lv_obj_get_style_bg_color(shell, LV_PART_MAIN);
+
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_LIGHT);
+    pump(60);
+
+    CHECK(shell_of(id) == shell, "re-skinning must not rebuild the window");
+    CHECK(lv_obj_get_style_bg_color(shell, LV_PART_MAIN).red != bg_before.red ||
+          lv_obj_get_style_bg_color(shell, LV_PART_MAIN).blue != bg_before.blue,
+          "the live widget must pick up the new appearance");
+    CHECK_INT(desk_wm_get(id)->frame.x1, frame_before.x1);   /* 位置没动 */
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 1);
+
+    /* ---- 4. 挂在顶层的弹窗也要跟着换 ----
+     * lv_obj_report_style_change() 只遍历 display 的 screens[]，
+     * 而 top layer 不在那个数组里，主题必须自己补一遍 */
+    lv_subject_set_int(&desk_dialog, DESK_DLG_ABOUT);
+    pump(60);
+    lv_obj_t * host = lv_obj_get_child(lv_layer_top(), 0);
+    CHECK(host != NULL, "dialog host missing");
+
+    lv_obj_t * dlg_label = host ? find_label_with_text(host, "About") : NULL;
+    CHECK(dlg_label != NULL, "dialog title missing");
+    lv_color_t dlg_light = dlg_label ? lv_obj_get_style_text_color(dlg_label, LV_PART_MAIN)
+                           : lv_color_black();
+
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_DARK);
+    pump(60);
+    if(dlg_label) {
+        lv_color_t dlg_dark = lv_obj_get_style_text_color(dlg_label, LV_PART_MAIN);
+        CHECK(dlg_dark.red != dlg_light.red || dlg_dark.blue != dlg_light.blue,
+              "dialogs on the top layer must re-skin too");
+    }
+
+    lv_subject_set_int(&desk_dialog, DESK_DLG_NONE);
+    desk_wm_close_all();
+    lv_obj_clean(scr);
+    ui_modal_destroy(NULL);
+    desk_wm_deinit();
+    desktop_vm_deinit();
+    desk_theme_deinit();
+    ui_responsive_deinit();
+    lv_display_set_resolution(disp, 240, 320);
+}
+
 static void test_desktop_wm_view(void)
 {
     printf("test_desktop_wm_view\n");
@@ -1555,6 +1679,7 @@ static void test_desktop_wm_view(void)
     ui_responsive_init(disp);
     ui_http_set_fixture_dir(UI_MVVM_FIXTURE_DIR);
 
+    desk_theme_init();
     desktop_vm_init();
     desk_wm_init();
     desktop_create(scr);
@@ -1563,8 +1688,8 @@ static void test_desktop_wm_view(void)
     /* ---- 1. 工作区是屏幕挖掉菜单栏和 Dock，由观察者自动算出来 ---- */
     lv_area_t wa;
     desk_wm_get_workarea(&wa);
-    CHECK_INT(wa.y1, DESK_MENUBAR_H);
-    CHECK(wa.y2 < 720 - DESK_DOCK_H, "workarea must clear the dock");
+    CHECK_INT(wa.y1, DESK_H_MENUBAR);
+    CHECK(wa.y2 < 720 - DESK_H_DOCK, "workarea must clear the dock");
     CHECK_INT(wa.x2, 1279);
 
     /* ---- 2. spawn 一个窗口：壳显示出来，标题和内容都对 ---- */
@@ -1739,6 +1864,7 @@ static void test_desktop_wm_view(void)
     ui_modal_destroy(NULL);
     desk_wm_deinit();
     desktop_vm_deinit();
+    desk_theme_deinit();
     ui_responsive_deinit();
     ui_http_set_fixture_dir(NULL);
     lv_display_set_resolution(disp, 240, 320);
@@ -1841,6 +1967,7 @@ int main(void)
     test_responsive();
     test_json_csv();
     test_wm_core();
+    test_theme();
     test_desktop_wm_view();
     test_modal();
     test_modal_focus_trap();

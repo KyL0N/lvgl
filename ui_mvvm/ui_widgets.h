@@ -178,6 +178,8 @@ typedef struct {
     lv_subject_t *    bind;        /**< 右侧的值由状态驱动 */
     const char *      fmt;
     ui_color_t        value_color;
+    /** 右侧值的共享样式。要跟着主题换色就用它，`.value_color` 是写死的快照 */
+    const lv_style_t * value_style;
     lv_event_cb_t     on_click;
     void *            user_data;
 } UI_RowProps;

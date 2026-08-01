@@ -23,22 +23,11 @@
 #include "desk_wm.h"
 #include "desk_apps.h"
 #include "desk_chrome.h"
-#include "desktop_theme.h"
+#include "desk_theme.h"
 
 /*********************
  *      DEFINES
  *********************/
-
-#define TITLEBAR_H   28
-#define LIGHT_D      12       /**< 交通灯直径 */
-#define LIGHT_GAP    8
-#define GRIP         6        /**< 缩放热区厚度 */
-#define CORNER_R     10
-
-#define ANIM_OPEN    180
-#define ANIM_CLOSE   140
-#define ANIM_MIN     220
-#define ANIM_GEOM    190
 
 /** 缩放方向位 */
 #define GRIP_L       0x1
@@ -72,7 +61,7 @@ typedef struct {
 static void build_shell(lv_obj_t * layer, int32_t id);
 static void add_grip(lv_obj_t * shell, int32_t id, uint32_t dir, lv_align_t align,
                      int32_t w, int32_t h);
-static void add_light(lv_obj_t * parent, int32_t id, ui_color_t color, const char * glyph,
+static void add_light(lv_obj_t * parent, int32_t id, desk_style_role_t lit, const char * glyph,
                       lv_event_cb_t cb);
 
 static void geom_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
@@ -134,8 +123,8 @@ void desk_wm_view_create(lv_obj_t * ui_parent)
         for(int32_t i = 0; i < DESK_WIN_MAX; i++) build_shell(ui_parent, i);
 
         /* 贴边预览。层级由 sync_geometry() 维护，始终压在被拖的窗口下面 */
-        UI_BOX(.ref = &snap_preview, .bg = DESK_C_SNAP_FILL, .border_w = 2,
-               .border = DESK_C_SNAP_EDGE, .radius = UI_SP(8), .hidden = 1, .no_scroll = 1);
+        UI_BOX(.ref = &snap_preview, .style = desk_style(DESK_STYLE_SNAP_PREVIEW),
+               .hidden = 1, .no_scroll = 1);
     }
 
     lv_obj_add_event_cb(win_layer, layer_deleted_cb, LV_EVENT_DELETE, NULL);
@@ -173,31 +162,32 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
     lv_obj_t *   titlebar = NULL;
     lv_obj_t *   content  = NULL;
 
-    UI_VBOX(.ref = &vw->shell, .pad = UI_ZERO, .gap = UI_ZERO, .radius = UI_SP(CORNER_R),
-            .bg = DESK_C_WINDOW_BODY, .border_w = 1, .border = DESK_C_BORDER,
-            .hidden = 1, .no_scroll = 1) {
+    UI_VBOX(.ref = &vw->shell, .pad = UI_ZERO, .gap = UI_ZERO,
+            .style = desk_style(DESK_STYLE_WINDOW), .hidden = 1, .no_scroll = 1) {
 
-        UI_HBOX(.ref = &titlebar, .h = UI_SP(TITLEBAR_H), .pad = UI_SP(10), .gap = UI_SP(8),
-                .bg = DESK_C_TITLEBAR_OFF, .cross_align = LV_FLEX_ALIGN_CENTER,
-                .clickable = 1) {
+        UI_HBOX(.ref = &titlebar, .h = UI_SP(DESK_H_TITLEBAR), .pad = UI_SP(DESK_SPACE_MD),
+                .gap = UI_SP(DESK_SPACE_SM), .style = desk_style(DESK_STYLE_TITLEBAR),
+                .cross_align = LV_FLEX_ALIGN_CENTER, .clickable = 1) {
 
             UI_HBOX(.ref = &vw->lights, .w = UI_CONTENT, .h = UI_CONTENT, .pad = UI_ZERO,
-                    .gap = UI_SP(LIGHT_GAP), .transparent = 1,
+                    .gap = UI_SP(DESK_GAP_LIGHT), .transparent = 1,
                     .cross_align = LV_FLEX_ALIGN_CENTER) {
-                add_light(ui_parent, id, DESK_C_LIGHT_CLOSE, "x", light_close_cb);
-                add_light(ui_parent, id, DESK_C_LIGHT_MIN,   "-", light_min_cb);
-                add_light(ui_parent, id, DESK_C_LIGHT_ZOOM,  "+", light_zoom_cb);
+                add_light(ui_parent, id, DESK_STYLE_LIGHT_CLOSE, "x", light_close_cb);
+                add_light(ui_parent, id, DESK_STYLE_LIGHT_MIN,   "-", light_min_cb);
+                add_light(ui_parent, id, DESK_STYLE_LIGHT_ZOOM,  "+", light_zoom_cb);
             }
 
             /* 标题居中：左边是交通灯，右边补一块同宽的空占位，中间 grow */
             UI_LABEL(.bind = desk_wm_title_subject(id), .grow = 1,
-                     .text_align = LV_TEXT_ALIGN_CENTER, .color = DESK_C_MUTED,
-                     .font = desk_font_sm());
-            UI_SPACER(.w = UI_SP(LIGHT_D * 3 + LIGHT_GAP * 2));
+                     .text_align = LV_TEXT_ALIGN_CENTER,
+                     .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
+                     .font = desk_font(DESK_FONT_CALLOUT));
+            UI_SPACER(.w = UI_SP(DESK_D_LIGHT * 3 + DESK_GAP_LIGHT * 2));
         }
 
-        UI_VBOX(.ref = &content, .grow = 1, .w = UI_FILL, .pad = UI_SP(12), .gap = UI_SP(8),
-                .transparent = 1, .scrollable = 1, .text_color = DESK_C_TEXT) {
+        UI_VBOX(.ref = &content, .grow = 1, .w = UI_FILL, .pad = UI_SP(DESK_SPACE_MD),
+                .gap = UI_SP(DESK_SPACE_SM), .transparent = 1, .scrollable = 1,
+                .style = desk_style(DESK_STYLE_LABEL)) {
 
             /* 窗口装什么应用是状态，不是构造参数：换了应用内容自己会重建。
              * 一个应用开两个窗口时，这里就是两棵独立的子树 */
@@ -212,33 +202,24 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
 
     if(vw->shell == NULL) return;
 
-    /* 圆角要裁到子控件，否则标题栏的方角会露在窗口圆角外面 */
-    lv_obj_set_style_clip_corner(vw->shell, true, 0);
-    lv_obj_set_style_shadow_color(vw->shell, lv_color_black(), 0);
-    lv_obj_set_style_shadow_opa(vw->shell, LV_OPA_50, 0);
-    lv_obj_set_style_shadow_width(vw->shell, UI_SP(10), 0);
-    lv_obj_set_style_shadow_offset_y(vw->shell, UI_SP(3), 0);
-
-    /* 聚焦 = LV_STATE_USER_1。LVGL 没有"窗口焦点"这种状态位，借一个用户位来做，
-     * 好处是配色变化交给样式系统，不用在回调里一个个 set_style */
+    /* 聚焦 = LV_STATE_USER_1。LVGL 没有"窗口焦点"这种状态位，借一个用户位来做。
+     * 好处是聚焦/失焦的全部视觉差异都落在样式表里：这里只说"这个状态位跟着焦点走"，
+     * 具体差多少由主题决定，回调里一个 set_style 都没有 */
     lv_subject_t * focus = desk_wm_focus_subject(id);
     lv_obj_bind_state_if_eq(vw->shell, focus, LV_STATE_USER_1, 1);
-    lv_obj_set_style_shadow_width(vw->shell, UI_SP(26), LV_STATE_USER_1);
-    lv_obj_set_style_shadow_opa(vw->shell, LV_OPA_70, LV_STATE_USER_1);
-    lv_obj_set_style_border_color(vw->shell, ui_color(DESK_C_ACCENT), LV_STATE_USER_1);
+    desk_style_add(vw->shell, DESK_STYLE_WINDOW_ACTIVE, LV_STATE_USER_1);
 
     lv_obj_bind_state_if_eq(titlebar, focus, LV_STATE_USER_1, 1);
-    lv_obj_set_style_bg_color(titlebar, ui_color(DESK_C_TITLEBAR_ON), LV_STATE_USER_1);
-    lv_obj_set_style_bg_opa(titlebar, LV_OPA_COVER, LV_STATE_USER_1);
+    desk_style_add(titlebar, DESK_STYLE_TITLEBAR_ACTIVE, LV_STATE_USER_1);
 
     lv_obj_add_event_cb(titlebar, titlebar_event_cb, LV_EVENT_PRESSED, PACK(id, 0));
     lv_obj_add_event_cb(titlebar, titlebar_event_cb, LV_EVENT_PRESSING, PACK(id, 0));
     lv_obj_add_event_cb(titlebar, titlebar_event_cb, LV_EVENT_RELEASED, PACK(id, 0));
     lv_obj_add_event_cb(titlebar, titlebar_event_cb, LV_EVENT_PRESS_LOST, PACK(id, 0));
 
-    /* 点内容区也要抢焦点，否则只能点标题栏才能把窗口调到前面 */
+    /* 点内容区也要抢焦点，否则只能点标题栏才能把窗口调到前面。
+     * dir 传 0xF 表示"只抢焦点，不拖动" */
     lv_obj_add_flag(content, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(content, light_zoom_cb, LV_EVENT_LONG_PRESSED, PACK(id, 0));
     lv_obj_add_event_cb(content, titlebar_event_cb, LV_EVENT_PRESSED, PACK(id, 0xF));
 
     if(vw->lights) {
@@ -247,7 +228,7 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
     }
 
     /* 八向缩放热区。没有光标形状可切，就靠 hover 时的一点高亮提示 */
-    int32_t g = UI_SP(GRIP);
+    int32_t g = UI_SP(DESK_GRIP);
     add_grip(vw->shell, id, GRIP_L,           LV_ALIGN_LEFT_MID,     g, UI_FILL);
     add_grip(vw->shell, id, GRIP_R,           LV_ALIGN_RIGHT_MID,    g, UI_FILL);
     add_grip(vw->shell, id, GRIP_T,           LV_ALIGN_TOP_MID,      UI_FILL, g);
@@ -262,27 +243,27 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
 }
 
 /** 交通灯：一个小圆点，里面藏着 hover 才显出来的符号 */
-static void add_light(lv_obj_t * ui_parent, int32_t id, ui_color_t color, const char * glyph,
+static void add_light(lv_obj_t * ui_parent, int32_t id, desk_style_role_t lit, const char * glyph,
                       lv_event_cb_t cb)
 {
     lv_obj_t * dot = NULL;
 
-    UI_BUTTON(.ref = &dot, .w = UI_SP(LIGHT_D), .h = UI_SP(LIGHT_D), .radius = UI_SP(LIGHT_D),
-              .bg = color, .pad = UI_ZERO, .on_click = cb,
+    UI_BUTTON(.ref = &dot, .w = UI_SP(DESK_D_LIGHT), .h = UI_SP(DESK_D_LIGHT), .pad = UI_ZERO,
+              .style = desk_style(DESK_STYLE_LIGHT_INACTIVE), .on_click = cb,
               .user_data = PACK(id, 0));
 
     if(dot == NULL) return;
 
-    /* 失焦时三个灯一起变灰，这是 macOS 最好认的一个细节 */
+    /* 失焦时三个灯一起变灰，这是 macOS 最好认的一个细节。
+     * 默认态是灰的，亮色只挂在聚焦态上 —— 两句声明，没有回调 */
     lv_obj_bind_state_if_eq(dot, desk_wm_focus_subject(id), LV_STATE_USER_1, 1);
-    lv_obj_set_style_bg_color(dot, ui_color(DESK_C_LIGHT_OFF), 0);
-    lv_obj_set_style_bg_color(dot, ui_color(color), LV_STATE_USER_1);
+    desk_style_add(dot, lit, LV_STATE_USER_1);
 
     lv_obj_t * lb = lv_label_create(dot);
     lv_label_set_text(lb, glyph);
     lv_obj_center(lb);
-    lv_obj_set_style_text_font(lb, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(lb, ui_color(DESK_C_LIGHT_GLYPH), 0);
+    lv_obj_set_style_text_font(lb, desk_font(DESK_FONT_FOOTNOTE), 0);
+    lv_obj_set_style_text_color(lb, lv_color_black(), 0);
     lv_obj_set_style_text_opa(lb, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(lb, LV_OBJ_FLAG_CLICKABLE);
     /* hover 事件只发给最里层那个可点的控件，让它冒泡到整组去 */
@@ -300,10 +281,10 @@ static void add_grip(lv_obj_t * shell, int32_t id, uint32_t dir, lv_align_t alig
     lv_obj_set_size(grip, w == UI_FILL ? LV_PCT(100) : w, h == UI_FILL ? LV_PCT(100) : h);
     lv_obj_align(grip, align, 0, 0);
 
-    /* 平时全透明，hover 时透出一点强调色，权当鼠标指针的替代提示 */
-    lv_obj_set_style_bg_color(grip, ui_color(DESK_C_ACCENT), 0);
+    /* 平时全透明，按下时透出一点强调色，权当鼠标指针形状的替代提示。
+     * 底色走共享样式，所以换强调色时热区提示也跟着换 */
+    desk_style_add(grip, DESK_STYLE_SNAP_PREVIEW, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(grip, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_opa(grip, LV_OPA_20, LV_STATE_PRESSED);
 
     lv_obj_add_event_cb(grip, grip_event_cb, LV_EVENT_PRESSED, PACK(id, dir));
     lv_obj_add_event_cb(grip, grip_event_cb, LV_EVENT_PRESSING, PACK(id, dir));
@@ -396,7 +377,7 @@ static void sync_geometry(void)
         lv_anim_set_var(&a, vw);
         lv_anim_set_exec_cb(&a, geom_anim_exec);
         lv_anim_set_values(&a, 0, 256);
-        lv_anim_set_duration(&a, ANIM_GEOM);
+        lv_anim_set_duration(&a, DESK_MOTION_NORMAL);
         lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
         lv_anim_start(&a);
     }
@@ -478,7 +459,7 @@ static void visible_observer_cb(lv_observer_t * observer, lv_subject_t * subject
     bool minimizing = !vis && desk_wm_is_open(id);
     bool restoring  = vis && vw->placed;
 
-    vw->end_scale = 236;
+    vw->end_scale = DESK_ZOOM_WINDOW_IN;
     vw->tx = 0;
     vw->ty = 0;
 
@@ -486,7 +467,7 @@ static void visible_observer_cb(lv_observer_t * observer, lv_subject_t * subject
         const desk_win_t * w = desk_wm_get(id);
         int32_t dx, dy;
         if(w && desk_chrome_dock_slot(w->app, &dx, &dy)) {
-            vw->end_scale = 40;
+            vw->end_scale = DESK_ZOOM_GENIE;
             vw->tx = dx - (w->frame.x1 + w->frame.x2) / 2;
             vw->ty = dy - (w->frame.y1 + w->frame.y2) / 2;
         }
@@ -502,10 +483,10 @@ static void visible_observer_cb(lv_observer_t * observer, lv_subject_t * subject
         }
         lv_obj_remove_flag(vw->shell, LV_OBJ_FLAG_HIDDEN);
         appear_exec(vw, 0);
-        start_appear(vw, true, restoring ? ANIM_MIN : ANIM_OPEN);
+        start_appear(vw, true, restoring ? DESK_MOTION_GENIE : DESK_MOTION_WINDOW);
     }
     else {
-        start_appear(vw, false, minimizing ? ANIM_MIN : ANIM_CLOSE);
+        start_appear(vw, false, minimizing ? DESK_MOTION_GENIE : DESK_MOTION_FAST);
         if(!minimizing) vw->placed = false;   /* 关掉的窗口下次开是新窗口，重新摆位 */
     }
 }

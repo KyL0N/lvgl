@@ -154,8 +154,13 @@ static lv_obj_t * container_create(lv_obj_t * parent, const UI_ContainerProps * 
     lv_obj_t * obj = lv_obj_create(parent);
     if(obj == NULL) return NULL;
 
-    /* 布局容器默认"视觉透明"：没有背景、边框和内边距，只负责排布 */
-    ui_make_transparent(obj);
+    /* 布局容器默认"视觉透明"：没有背景、边框和内边距，只负责排布。
+     *
+     * 但给了 `.style` 就是另一回事了：那说明这个容器是要有外观的。
+     * 这里必须跳过，因为 ui_make_transparent() 设的是**局部样式**，
+     * 而局部样式的优先级高于 add_style 挂上去的共享样式 —— 不跳过的话，
+     * 共享样式里的底色、圆角、阴影会被这几行原样盖掉，主题就形同虚设。 */
+    if(p->style == NULL) ui_make_transparent(obj);
     lv_obj_set_size(obj, p->w ? p->w : LV_PCT(100), p->h ? p->h : LV_SIZE_CONTENT);
 
 #if LV_USE_FLEX

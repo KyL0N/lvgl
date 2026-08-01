@@ -62,7 +62,7 @@ add_library(ui_desktop STATIC
   ${UI_MVVM_DIR}/desktop/desk_apps.c
   ${UI_MVVM_DIR}/desktop/desktop_vm.c
   ${UI_MVVM_DIR}/desktop/desktop_view.c
-  ${UI_MVVM_DIR}/desktop/desktop_theme.c
+  ${UI_MVVM_DIR}/desktop/desk_theme.c
   ${UI_MVVM_DIR}/desktop/desktop_timers.c)
 
 target_link_libraries(ui_desktop PUBLIC ui_mvvm)

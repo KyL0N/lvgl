@@ -479,6 +479,7 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p)
 
     if(p->value || p->bind) {
         lv_obj_t * v = lv_label_create(root);
+        if(p->value_style) lv_obj_add_style(v, (lv_style_t *)p->value_style, 0);
         if(UI_IS_SET(p->value_color)) lv_obj_set_style_text_color(v, lv_color_hex(UI_HEX_OF(p->value_color)), 0);
 #if LV_USE_OBSERVER
         if(p->bind) lv_label_bind_text(v, p->bind, p->fmt);

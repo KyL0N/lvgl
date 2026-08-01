@@ -70,8 +70,6 @@ UI_SUBJECT_STRING(desk_clock, 16);
 UI_SUBJECT_STRING(desk_uptime, 40);
 UI_SUBJECT_INT(desk_cpu_load);
 
-UI_SUBJECT_INT(desk_dark_mode);
-UI_SUBJECT_INT(desk_accent);
 UI_SUBJECT_INT(desk_autorefresh);
 
 /**********************
@@ -121,8 +119,6 @@ void desktop_vm_init(void)
     UI_SUBJECT_STRING_INIT(desk_uptime, "--");
     UI_SUBJECT_INT_INIT(desk_cpu_load, 0);
 
-    UI_SUBJECT_INT_INIT(desk_dark_mode, 1);
-    UI_SUBJECT_INT_INIT(desk_accent, 0);
     UI_SUBJECT_INT_INIT(desk_autorefresh, 1);
 
     for(uint32_t i = 0; i < DESK_TICKER_MAX; i++) {
@@ -178,8 +174,6 @@ void desktop_vm_deinit(void)
     lv_subject_deinit(&desk_clock);
     lv_subject_deinit(&desk_uptime);
     lv_subject_deinit(&desk_cpu_load);
-    lv_subject_deinit(&desk_dark_mode);
-    lv_subject_deinit(&desk_accent);
     lv_subject_deinit(&desk_autorefresh);
 }
 

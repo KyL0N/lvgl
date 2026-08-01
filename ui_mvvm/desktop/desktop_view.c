@@ -25,7 +25,7 @@
 
 #include "desktop.h"
 #include "desktop_vm.h"
-#include "desktop_theme.h"
+#include "desk_theme.h"
 #include "desk_wm.h"
 #include "desk_wm_view.h"
 #include "desk_chrome.h"
@@ -57,8 +57,8 @@ static void workarea_observer_cb(lv_observer_t * observer, lv_subject_t * subjec
     if(!desk_wm_view_get_area(&layer)) return;
 
     lv_area_t wa = layer;
-    wa.y1 += ui_sp(DESK_MENUBAR_H);
-    wa.y2 -= ui_sp(DESK_DOCK_H) + ui_sp(16);
+    wa.y1 += ui_sp(DESK_H_MENUBAR);
+    wa.y2 -= ui_sp(DESK_H_DOCK) + ui_sp(DESK_SPACE_LG);
     if(lv_area_get_height(&wa) < ui_sp(DESK_WIN_MIN_H)) wa.y2 = wa.y1 + ui_sp(DESK_WIN_MIN_H) - 1;
 
     desk_wm_set_workarea(&wa);
@@ -74,19 +74,21 @@ UI_PROPS(LauncherTile) {
 
 static UI_COMPONENT(LauncherTile)
 {
-    UI_VBOX(.w = UI_SP(88), .gap = UI_SP(4), .cross_align = LV_FLEX_ALIGN_CENTER) {
-        UI_BUTTON(.text = desk_app_icon(props.app), .w = UI_SP(56), .h = UI_SP(56),
-                  .radius = UI_SP(14), .bg = DESK_C_DOCK_ICON,
+    UI_VBOX(.w = UI_SP(88), .gap = UI_SP(DESK_SPACE_XS), .cross_align = LV_FLEX_ALIGN_CENTER) {
+        UI_BUTTON(.text = desk_app_icon(props.app), .w = UI_SP(DESK_D_LAUNCH_ICON),
+                  .h = UI_SP(DESK_D_LAUNCH_ICON), .radius = UI_SP(DESK_RADIUS_TILE),
+                  .style = desk_style(DESK_STYLE_DOCK_ICON),
                   .on_click = on_launch_clicked, .user_data = (void *)(uintptr_t)props.app);
-        UI_LABEL(.text = desk_app_name(props.app), .color = DESK_C_TEXT, .font = desk_font_sm());
+        UI_LABEL(.text = desk_app_name(props.app), .style = desk_style(DESK_STYLE_LABEL),
+                 .font = desk_font(DESK_FONT_CALLOUT));
     }
 }
 
 static UI_FRAGMENT(launcher_dialog)
 {
-    UI_DIALOG(.title = "All apps", .max_w = UI_SP(420), .bg = DESK_C_WINDOW,
-              .title_color = DESK_C_TEXT) {
-        UI_HBOX(.gap = UI_SP(8), .wrap = 1, .main_align = LV_FLEX_ALIGN_CENTER) {
+    UI_DIALOG(.title = "All apps", .max_w = UI_SP(420),
+              .style = desk_style(DESK_STYLE_POPOVER)) {
+        UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .wrap = 1, .main_align = LV_FLEX_ALIGN_CENTER) {
             UI_USE(LauncherTile, .app = DESK_APP_WEATHER);
             UI_USE(LauncherTile, .app = DESK_APP_MARKETS);
             UI_USE(LauncherTile, .app = DESK_APP_SYSTEM);
@@ -97,7 +99,7 @@ static UI_FRAGMENT(launcher_dialog)
 
 static UI_FRAGMENT(about_dialog)
 {
-    UI_DIALOG(.title = "About", .bg = DESK_C_WINDOW, .title_color = DESK_C_TEXT,
+    UI_DIALOG(.title = "About", .style = desk_style(DESK_STYLE_POPOVER),
               .text = "LVGL declarative desktop\nA real window manager on top of subjects.") {
         UI_BUTTON(.text = "OK", UI_CLOSES(&desk_dialog));
     }
@@ -105,10 +107,10 @@ static UI_FRAGMENT(about_dialog)
 
 static UI_FRAGMENT(quit_dialog)
 {
-    UI_DIALOG(.title = "Close all windows?", .bg = DESK_C_WINDOW, .title_color = DESK_C_TEXT,
+    UI_DIALOG(.title = "Close all windows?", .style = desk_style(DESK_STYLE_POPOVER),
               .text = "Open windows will be closed.") {
         UI_BUTTON(.text = "Cancel", UI_CLOSES(&desk_dialog));
-        UI_BUTTON(.text = "Close all", .on_click = on_quit_confirmed, .bg = DESK_C_WARN);
+        UI_BUTTON(.text = "Close all", .on_click = on_quit_confirmed, .style = desk_style(DESK_STYLE_CONTROL_ACCENT));
     }
 }
 
@@ -123,11 +125,11 @@ void desktop_create(lv_obj_t * parent)
     ui_responsive_set_design_width(1280);
 
     UI_MOUNT(parent) {
-        /* 壁纸。软件渲染器没有模糊，vibrancy 靠"半透明的窗口 + 有渐变的壁纸"近似：
-         * 渐变保证透上来的颜色随位置变化，这是模糊在观感上的主要贡献 */
+        /* 壁纸的渐变在主题里（DESK_STYLE_DESKTOP）。软件渲染器没有模糊，
+         * vibrancy 靠"半透明的窗口 + 有渐变的壁纸"近似 */
         lv_obj_t * root = NULL;
         UI_BOX(.ref = &root, .w = UI_FILL, .h = UI_FILL, .pad = UI_ZERO,
-               .bg = DESK_C_WALL_TOP, .no_scroll = 1) {
+               .style = desk_style(DESK_STYLE_DESKTOP), .no_scroll = 1) {
 
             /* 顺序即层级：窗口层在最底下，菜单栏和 Dock 压在它上面 */
             desk_wm_view_create(ui_parent);
@@ -136,9 +138,6 @@ void desktop_create(lv_obj_t * parent)
         }
 
         if(root) {
-            lv_obj_set_style_bg_grad_color(root, ui_color(DESK_C_WALL_BOT), 0);
-            lv_obj_set_style_bg_grad_dir(root, LV_GRAD_DIR_VER, 0);
-
             /* 屏幕尺寸即状态：高度一变，工作区跟着变，窗口自己归位 */
             lv_subject_add_observer_obj(&ui_screen_h, workarea_observer_cb, root, NULL);
         }

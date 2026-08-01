@@ -23,6 +23,7 @@
 #include "desktop_vm.h"
 #include "desk_wm.h"
 #include "desk_wm_view.h"
+#include "desk_theme.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -177,6 +178,7 @@ int main(int argc, char ** argv)
         ui_http_set_fixture_dir(argv[2]);
     }
 
+    desk_theme_init();
     desktop_vm_init();
     desk_wm_init();
     desktop_create(lv_screen_active());
@@ -240,6 +242,18 @@ int main(int argc, char ** argv)
     /* 换个小屏：工作区跟着缩，窗口一个都没跑出去 */
     shoot(disp, 800, 480, "7-resized-800x480");
 
+    /* 浅色外观。注意这里没有重建任何界面 —— 只是把一个状态从 1 改成 0，
+     * 主题重写共享样式，所有控件当场换色 */
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_LIGHT);
+    desk_wm_set_layout(DESK_LAYOUT_GRID);
+    pump(300);
+    shoot(disp, 1280, 720, "8-light-appearance");
+
+    /* 换个强调色：焦点描边、贴边预览、CPU 进度条、色板全跟着走 */
+    lv_subject_set_int(&desk_accent, DESK_ACCENT_PURPLE);
+    pump(300);
+    shoot(disp, 1280, 720, "9-accent-purple");
+
     printf("\nweather state=%d  temp=%d  markets=%d loaded\n",
            (int)lv_subject_get_int(&desk_weather_state),
            (int)lv_subject_get_int(&desk_weather_temp),
@@ -247,8 +261,12 @@ int main(int argc, char ** argv)
 
     desktop_stop_timers();
     ui_modal_destroy(NULL);
+    /* 界面先拆干净再退主题：desk_theme_deinit() 会 lv_style_reset()，
+     * 还挂着这些样式的控件到那时就成了野引用 */
+    lv_obj_clean(lv_screen_active());
     desk_wm_deinit();
     desktop_vm_deinit();
+    desk_theme_deinit();
     ui_responsive_deinit();
     ui_async_deinit();
     return 0;

@@ -19,17 +19,11 @@
 #include "desk_chrome.h"
 #include "desk_wm.h"
 #include "desk_apps.h"
-#include "desktop_theme.h"
+#include "desk_theme.h"
 
 /*********************
  *      DEFINES
  *********************/
-
-#define DOCK_ICON   46
-#define DOCK_SLOT   58
-
-/** hover 放大到 1.15 倍。LV_SCALE_NONE(256) 是 1 倍 */
-#define DOCK_ZOOM   294
 
 /**********************
  *  STATIC PROTOTYPES
@@ -72,20 +66,25 @@ void desk_chrome_menubar(lv_obj_t * ui_parent)
     UI_COMPUTED(&focus_title_cmp, &focus_title, compute_focus_title, &desk_wm_focused);
     focus_title_ready = true;
 
-    UI_HBOX(.ref = &bar, .w = UI_FILL, .h = UI_SP(DESK_MENUBAR_H), .pad = UI_SP(10),
-            .gap = UI_SP(14), .bg = DESK_C_MENUBAR, .align = LV_ALIGN_TOP_MID,
-            .cross_align = LV_FLEX_ALIGN_CENTER) {
+    UI_HBOX(.ref = &bar, .w = UI_FILL, .h = UI_SP(DESK_H_MENUBAR), .pad = UI_SP(DESK_SPACE_MD),
+            .gap = UI_SP(DESK_SPACE_LG), .style = desk_style(DESK_STYLE_MENUBAR),
+            .align = LV_ALIGN_TOP_MID, .cross_align = LV_FLEX_ALIGN_CENTER) {
 
-        UI_LABEL(.text = LV_SYMBOL_HOME, .color = DESK_C_TEXT);
+        UI_LABEL(.text = LV_SYMBOL_HOME, .style = desk_style(DESK_STYLE_LABEL));
         /* 焦点换个窗口，这里的名字自己就跟着换 */
-        UI_LABEL(.bind = &focus_title, .color = DESK_C_TEXT, .font = desk_font_sm());
-        UI_LABEL(.text = "File", .color = DESK_C_MUTED, .font = desk_font_sm());
-        UI_LABEL(.text = "Window", .color = DESK_C_MUTED, .font = desk_font_sm());
+        UI_LABEL(.bind = &focus_title, .style = desk_style(DESK_STYLE_LABEL),
+                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = "File", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
+                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = "Window", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
+                 .font = desk_font(DESK_FONT_CALLOUT));
 
         UI_SPACER();
 
-        UI_LABEL(.bind = &desk_weather_summary, .color = DESK_C_MUTED, .font = desk_font_sm());
-        UI_LABEL(.bind = &desk_clock, .color = DESK_C_TEXT, .font = desk_font_sm());
+        UI_LABEL(.bind = &desk_weather_summary, .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
+                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.bind = &desk_clock, .style = desk_style(DESK_STYLE_LABEL),
+                 .font = desk_font(DESK_FONT_CALLOUT));
     }
 
     if(bar) lv_obj_add_event_cb(bar, menubar_deleted_cb, LV_EVENT_DELETE, NULL);
@@ -97,24 +96,26 @@ void desk_chrome_dock(lv_obj_t * ui_parent)
 
     lv_memzero(dock_slots, sizeof(dock_slots));
 
-    UI_HBOX(.ref = &dock, .w = UI_CONTENT, .h = UI_SP(DESK_DOCK_H), .pad = UI_SP(8),
-            .gap = UI_SP(6), .bg = DESK_C_DOCK, .radius = UI_SP(18),
-            .align = LV_ALIGN_BOTTOM_MID, .y = -UI_SP(8),
+    UI_HBOX(.ref = &dock, .w = UI_CONTENT, .h = UI_SP(DESK_H_DOCK), .pad = UI_SP(DESK_SPACE_SM),
+            .gap = UI_SP(DESK_SPACE_XS + 2), .style = desk_style(DESK_STYLE_DOCK),
+            .align = LV_ALIGN_BOTTOM_MID, .y = -UI_SP(DESK_SPACE_SM),
             .cross_align = LV_FLEX_ALIGN_CENTER) {
 
         for(int32_t app = 1; app <= DESK_APP_MAX; app++) {
             lv_obj_t * icon = NULL;
 
-            UI_VBOX(.w = UI_SP(DOCK_SLOT), .h = UI_CONTENT, .pad = UI_ZERO, .gap = UI_SP(3),
-                    .transparent = 1, .cross_align = LV_FLEX_ALIGN_CENTER) {
+            UI_VBOX(.w = UI_SP(DESK_W_DOCK_SLOT), .h = UI_CONTENT, .pad = UI_ZERO,
+                    .gap = UI_SP(DESK_SPACE_XS - 1), .transparent = 1,
+                    .cross_align = LV_FLEX_ALIGN_CENTER) {
 
                 UI_BUTTON(.ref = &icon, .text = desk_app_icon((desk_app_t)app),
-                          .w = UI_SP(DOCK_ICON), .h = UI_SP(DOCK_ICON), .radius = UI_SP(12),
-                          .bg = DESK_C_DOCK_ICON, .on_click = on_dock_clicked,
-                          .user_data = (void *)(uintptr_t)app);
+                          .w = UI_SP(DESK_D_DOCK_ICON), .h = UI_SP(DESK_D_DOCK_ICON),
+                          .style = desk_style(DESK_STYLE_DOCK_ICON),
+                          .on_click = on_dock_clicked, .user_data = (void *)(uintptr_t)app);
 
                 /* 运行指示点绑的是 WM 的派生状态，Dock 自己不数窗口 */
-                UI_BOX(.w = UI_SP(4), .h = UI_SP(4), .radius = UI_SP(2), .bg = DESK_C_TEXT,
+                UI_BOX(.w = UI_SP(DESK_SPACE_XS), .h = UI_SP(DESK_SPACE_XS),
+                       .radius = UI_SP(DESK_SPACE_XS / 2), .bg = desk_color(DESK_COLOR_LABEL),
                        .show_when = desk_wm_app_running_subject((desk_app_t)app));
             }
 
@@ -124,8 +125,8 @@ void desk_chrome_dock(lv_obj_t * ui_parent)
             /* hover 放大。没有 LV_STATE_HOVERED 这种状态位，只能自己收 hover 事件 */
             lv_obj_add_event_cb(icon, dock_hover_cb, LV_EVENT_HOVER_OVER, NULL);
             lv_obj_add_event_cb(icon, dock_hover_cb, LV_EVENT_HOVER_LEAVE, NULL);
-            lv_obj_set_style_transform_pivot_x(icon, UI_SP(DOCK_ICON) / 2, 0);
-            lv_obj_set_style_transform_pivot_y(icon, UI_SP(DOCK_ICON), 0);
+            lv_obj_set_style_transform_pivot_x(icon, UI_SP(DESK_D_DOCK_ICON) / 2, 0);
+            lv_obj_set_style_transform_pivot_y(icon, UI_SP(DESK_D_DOCK_ICON), 0);
         }
     }
 
@@ -192,8 +193,8 @@ static void dock_hover_cb(lv_event_t * e)
     lv_anim_set_var(&a, icon);
     lv_anim_set_exec_cb(&a, dock_scale_exec);
     lv_anim_set_values(&a, lv_obj_get_style_transform_scale_x(icon, 0),
-                       on ? DOCK_ZOOM : LV_SCALE_NONE);
-    lv_anim_set_duration(&a, 140);
+                       on ? DESK_ZOOM_DOCK : LV_SCALE_NONE);
+    lv_anim_set_duration(&a, DESK_MOTION_FAST);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
     lv_anim_start(&a);
 }

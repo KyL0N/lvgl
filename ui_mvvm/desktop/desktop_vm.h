@@ -74,9 +74,8 @@ extern lv_subject_t desk_clock;          /**< string: HH:MM:SS */
 extern lv_subject_t desk_uptime;         /**< string */
 extern lv_subject_t desk_cpu_load;       /**< int: 0..100 */
 
-/* ---- 设置 ---- */
-extern lv_subject_t desk_dark_mode;      /**< int: 0/1 */
-extern lv_subject_t desk_accent;         /**< int: 0..3 主题色下标 */
+/* ---- 设置 ----
+ * 外观和强调色不在这里：它们是表现层的状态，归 `desk_theme.h` 所有。 */
 extern lv_subject_t desk_autorefresh;    /**< int: 0/1 */
 
 /**********************

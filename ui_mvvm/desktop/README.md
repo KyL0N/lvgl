@@ -38,6 +38,7 @@ check_shell_matches_model(w2, "after drag commit");    /* 逐字段相等 = 没�
 | `desk_wm_view.c` | 窗口壳池、几何/层级观察者、拖拽与八向缩放、交通灯、动画 |
 | `desk_chrome.c` | 壁纸、菜单栏、Dock |
 | `desk_apps.c` | 窗口里装的应用内容 |
+| `desk_theme.h/.c` | 设计系统：颜色、排版、尺寸、动效四类 token 的唯一出处 |
 | `desktop_vm.c` | 只剩数据：天气、行情、系统、设置 |
 | `desktop_view.c` | 装配，外加"屏幕尺寸 → 工作区"那根线 |
 
@@ -53,9 +54,47 @@ cmake -S ui_mvvm -B build/ui_mvvm && cmake --build build/ui_mvvm -j
 ./build/ui_mvvm/ui_desktop_shot out
 ```
 
-导出七张 BMP：默认桌面 / 拖拽中带贴边预览 / 左右分屏 / 四宫格 /
-单窗口最大化 / 启动器弹窗 / 换成 800×480。仓库里带了一个 BMP→PNG 的小脚本，
+导出九张 BMP：默认桌面 / 拖拽中带贴边预览 / 左右分屏 / 四宫格 /
+单窗口最大化 / 启动器弹窗 / 换成 800×480 / 浅色外观 / 换成紫色强调色。仓库里带了一个 BMP→PNG 的小脚本，
 用 Python 标准库即可，无需 Pillow。
+
+## 主题：照着 macOS 的设计系统做
+
+散落的十六进制颜色和随手写的数字收敛成了一个主题，分层照搬 macOS 的做法，
+因为那套做法解决的正是这里的问题。
+
+**1. 颜色按角色命名，不按颜色命名。** 不是 `DESK_GRAY_70`，而是
+`DESK_COLOR_LABEL_SECONDARY`。角色名说的是"这段文字在信息层级里排第几"，
+换外观时它照样成立；而"灰色 70%"在浅色外观下就成了错的。文字三级、表面六层，
+对应 macOS 的 `labelColor` / `secondaryLabelColor` / `windowBackgroundColor` 那一套。
+
+**2. 同一个 token 在明暗两套外观下解析成不同的值**（macOS 的 dynamic color）。
+调用方永远只说角色。
+
+**3. 强调色是用户可选的**，6 种，取自 macOS 的"高亮颜色"，且深色外观下用更亮的一档。
+
+**4. 样式是共享的 `lv_style_t`，不是逐控件设的局部样式。**
+这是能不能真正换肤的分水岭：
+
+```
+局部样式（DSL 的 .bg / .color）  建树时写死  ->  换外观得重建整棵树
+共享样式（DSL 的 .style）        改一次 + report_style_change  ->  所有控件当场更新
+```
+
+所以换外观**不重建任何控件**：窗口位置、滚动位置、正在跑的请求、已填好的数据全都留着。
+代价就是 `rebuild_styles()` 那一个函数。
+
+`desk_theme_init()` 还会用当前强调色重跑一次 `lv_theme_default_init()`。
+不做这一步的话，强调色只能改到主题自己管的那些控件，而开关、滑杆、普通按钮
+仍然是 LVGL 默认的蓝 —— 一个只改一半的强调色比不改更难看。
+
+### 两个坑
+
+- **DSL 的 `.bg` / `.color` 是局部样式，优先级高于 `.style`。** 同一个属性不要两边都写，
+  否则那一处换肤时不会动。这类错误不会报错，只会安静地不生效。
+- **挂了 `.style` 的容器不再被 DSL 强制透明**（否则共享样式会被盖掉），
+  于是 LVGL 默认主题的边框和内边距还在，样式得自己清掉 —— 壁纸就因为这个
+  平白缩进过几个像素，工作区跟着错位。
 
 ## 响应式在这里的四处发力
 
@@ -67,6 +106,10 @@ cmake -S ui_mvvm -B build/ui_mvvm && cmake --build build/ui_mvvm -j
    用 `.disable_if` 把当前生效的那个灰掉 —— "选中态"不需要额外状态，
    它本来就是 layout 的一个函数。
 4. **窄工作区新窗口默认最大化**（`DESK_NARROW_W`），手机上浮动窗口没有意义。
+
+外观和强调色也是同一套机制：它们是状态，设置窗口里的开关和色板直接绑上去，
+中间没有一行"记得刷新界面"的代码。选中的那一格自己会套上环 ——
+"谁被选中"是 `desk_accent` 的函数，不需要额外状态。
 
 ## 几处值得一看的取舍
 
@@ -125,6 +168,10 @@ ui_http_fixture_name("https://...", name, sizeof(name));   /* -> "cfc07e47.txt" 
   交通灯显符号和 Dock 放大只能靠截图和人眼确认，断言只覆盖它们背后的状态变化。
 - **8 个窗口壳全部常驻内存。** 嵌入式上真要省内存得做壳回收，本方案不做，
   但 `DESK_WIN_MAX` 可调。
-- **只有一个 `lv_display`。** 多显示器需要把 `ui_responsive` 的状态改成每屏一份。
+- **只有一个 `lv_display`。** 多显示器需要把 `ui_responsive` 的状态改成每屏一份；
+  主题重跑 `lv_theme_default_init()` 时也只认默认显示器。
+- **`lv_obj_report_style_change()` 刷不到顶层。** 它只遍历 display 的 `screens[]`，
+  而 `lv_layer_top()` 是 display 上另外一个成员，不在那个数组里 ——
+  挂在顶层的弹窗得主题自己补一遍，否则换外观时弹窗会保持旧配色。
 - 砍掉 Windows / 手机两套外壳之后，"一份 ViewModel 三种外壳"这个演示没有了。
   响应式改由上面那四条来承载 —— 用得更少，但更实。
