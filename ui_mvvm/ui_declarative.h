@@ -123,6 +123,11 @@ typedef void (*ui_init_cb_t)(lv_obj_t * obj, void * user_data);
     lv_align_t          align;        /**< 在父容器内的对齐方式 */                           \
     uint8_t             grow;         /**< flex 伸展因子 */                                 \
     int32_t             pad;          /**< 四周内边距；UI_ZERO 表示强制为 0 */                \
+    /** 分轴内边距，写在 `.pad` 之后生效，所以可以 `.pad = 12, .pad_y = UI_ZERO`。            \
+     *  固定高度的横条（菜单栏、标题栏）尤其需要：四周都留 12 的话，                          \
+     *  28px 高的条只剩 4px 放内容，文字会溢出。 */                                          \
+    int32_t             pad_x;        /**< 左右内边距 */                                     \
+    int32_t             pad_y;        /**< 上下内边距 */                                     \
     int32_t             gap;          /**< flex 子项间距（行+列） */                         \
     int32_t             radius;       /**< 圆角 */                                          \
     int32_t             border_w;     /**< 边框宽度 */                                       \
@@ -175,6 +180,7 @@ typedef struct {
         .bg = (p)->bg, .border = (p)->border,                   \
         .text_color = (p)->text_color, .font = (p)->font,       \
         .style = (p)->style, .hidden = (p)->hidden,             \
+        .pad_x = (p)->pad_x, .pad_y = (p)->pad_y,               \
         .transparent = (p)->transparent,                        \
         .clickable = (p)->clickable, .no_scroll = (p)->no_scroll, \
         .show_when = (p)->show_when, .hide_when = (p)->hide_when,   \

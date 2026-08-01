@@ -170,8 +170,11 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
             .style = desk_style(DESK_STYLE_WINDOW), .hidden = 1, .no_scroll = 1,
             .style_on = desk_style(DESK_STYLE_WINDOW_ACTIVE), .style_when = focus) {
 
-        UI_HBOX(.ref = &titlebar, .h = UI_SP(DESK_H_TITLEBAR), .pad = UI_SP(DESK_SPACE_MD),
-                .gap = UI_SP(DESK_SPACE_SM), .style = desk_style(DESK_STYLE_TITLEBAR),
+        /* 固定高度的横条只留左右内边距：28px 高再上下各留 12，内容区就只剩 4px，
+         * 文字和交通灯都会溢出（然后被滚动条如实地报告出来） */
+        UI_HBOX(.ref = &titlebar, .h = UI_SP(DESK_H_TITLEBAR), .pad_x = UI_SP(DESK_SPACE_MD),
+                .pad_y = UI_ZERO, .gap = UI_SP(DESK_SPACE_SM),
+                .style = desk_style(DESK_STYLE_TITLEBAR),
                 .cross_align = LV_FLEX_ALIGN_CENTER, .clickable = 1,
                 .style_on = desk_style(DESK_STYLE_TITLEBAR_ACTIVE), .style_when = focus) {
 
@@ -251,6 +254,11 @@ static void add_light(lv_obj_t * ui_parent, int32_t id, desk_style_role_t lit, c
               .style_on = desk_style(lit), .style_when = desk_wm_focus_subject(id));
 
     if(dot == NULL) return;
+
+    /* 12px 的圆点装不下 12 号字的行高，字形注定要探出去一点点。
+     * 这是有意的（macOS 的交通灯符号就是几乎占满圆点），所以明说允许溢出，
+     * 而不是让它被默认裁剪规则悄悄切掉 */
+    lv_obj_add_flag(dot, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
 
     lv_obj_t * lb = lv_label_create(dot);
     lv_label_set_text(lb, glyph);

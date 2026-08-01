@@ -39,6 +39,9 @@ void ui_apply_common(lv_obj_t * obj, const UI_Common * c)
     }
 
     if(c->pad)      lv_obj_set_style_pad_all(obj, c->pad == UI_ZERO ? 0 : c->pad, 0);
+    /* 分轴内边距压在 .pad 之后，于是 `.pad = 12, .pad_y = UI_ZERO` 是可写的 */
+    if(c->pad_x)    lv_obj_set_style_pad_hor(obj, c->pad_x == UI_ZERO ? 0 : c->pad_x, 0);
+    if(c->pad_y)    lv_obj_set_style_pad_ver(obj, c->pad_y == UI_ZERO ? 0 : c->pad_y, 0);
     if(c->gap) {
         int32_t gap = (c->gap == UI_ZERO) ? 0 : c->gap;
         lv_obj_set_style_pad_row(obj, gap, 0);
@@ -192,6 +195,15 @@ static lv_obj_t * container_create(lv_obj_t * parent, const UI_ContainerProps * 
         lv_obj_set_scroll_dir(obj, p->scroll_dir ? p->scroll_dir : (use_flex && flow == LV_FLEX_FLOW_COLUMN ?
                                                                    LV_DIR_VER : LV_DIR_ALL));
         lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_AUTO);
+    }
+    else {
+        /* 滚动是要**明确要求**的能力，不是布局容器该自带的。
+         *
+         * LVGL 给每个对象默认加了 LV_OBJ_FLAG_SCROLLABLE，于是任意一个纯排布用的
+         * 行/列容器，只要内容比自己高哪怕 1px，就会在右边画出一条滚动条 ——
+         * 用户看到的多出来的滚动条就是这么来的，而且它同时掩盖了真正的问题：
+         * 内容溢出了。这里把默认值改成"不滚动"，让 `.scrollable` 成为唯一的开关。 */
+        lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     }
 
     UI_Common common = UI_COMMON_OF(p);

@@ -468,6 +468,11 @@ static void rebuild_widget_styles(void)
     lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
     lv_style_set_text_font(s, desk_font(DESK_FONT_CALLOUT));
     lv_style_set_shadow_width(s, 0);
+    /* 内边距要设，且要小：28px 高的按钮上下各留 3 才装得下 14 号字的行高。
+     * 内边距和 min_height 的区别在于它只往里缩，不强迫控件长大，
+     * 所以 12x12 的交通灯配 `.pad = UI_ZERO` 依然是 12x12 */
+    lv_style_set_pad_hor(s, ui_sp(DESK_SPACE_MD));
+    lv_style_set_pad_ver(s, ui_sp(3));
 
     /* 按下去是压暗一点，不是换个颜色 */
     s = &styles[DESK_STYLE_W_BUTTON_PRESSED];

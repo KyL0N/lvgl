@@ -181,7 +181,7 @@ ui_mvvm/
 ├── ui_json.h/.c           够用就好的 JSON / CSV 取值器
 ├── demo/                  MVVM 示例 + 自定义控件模板样板
 ├── desktop/               桌面示例：macOS 风格虚拟窗口管理器 + 真实公开 API
-└── test/ui_mvvm_test.c    无显示器自检（389 项断言）
+└── test/ui_mvvm_test.c    无显示器自检（398 项断言）
 ```
 
 ## 六大模块
@@ -566,15 +566,15 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**389 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
+**398 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
 自定义控件模板、窗口管理逻辑（含模拟指针设备的拖拽 commit）、主题换肤和两个完整示例，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 389/389 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 389/389 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 398/398 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 398/398 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -712,8 +712,12 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 （叶子，表达式）；`UI_CARD` `UI_TITLEBAR`（容器，后跟 `{ }`）。
 
 公共属性：`.w .h .x .y .align .grow .pad .gap .radius .border_w .bg .border .text_color
-.font .style .hidden .transparent .clickable .no_scroll .show_when .hide_when .disable_when
+.font .style .hidden .transparent .clickable .no_scroll .pad_x .pad_y .show_when .hide_when .disable_when
 .show_if/.show_if_eq .enable_if/.enable_if_eq .disable_if/.disable_if_eq .ref .init/.init_ud`
+
+**滚动是要明确要求的**：布局容器默认不滚动，`.scrollable = 1` 才开。
+不这样的话，任何容器只要内容多出 1px 就会冒出一条滚动条，
+同时把"内容被裁了"这件真事藏起来。
 
 **条件样式**：`.style_on` 配合 `.style_when`（判非 0）或 `.style_if` + `.style_if_eq`
 （判具体值），表达"状态满足时换个样子"。聚焦的窗口更亮、选中的色板带个环，

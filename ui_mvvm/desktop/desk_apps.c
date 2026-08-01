@@ -66,7 +66,7 @@ UI_FRAGMENT(desk_app_weather)
 {
     UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
         UI_LABEL(.text = "Open-Meteo", .grow = 1, .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
-        UI_BUTTON(.text = LV_SYMBOL_REFRESH, .w = UI_SP(36), .h = UI_SP(DESK_H_CONTROL),
+        UI_BUTTON(.text = LV_SYMBOL_REFRESH, .w = UI_SP(36), .h = UI_SP(DESK_H_CONTROL), .pad = UI_ZERO,
                   .on_click = on_refresh_clicked, .user_data = (void *)(uintptr_t)DESK_APP_WEATHER,
                   .disable_if = &desk_weather_state, .disable_if_eq = UI_ASYNC_LOADING);
     }
@@ -100,7 +100,7 @@ UI_FRAGMENT(desk_app_markets)
 {
     UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
         UI_LABEL(.text = "Stooq", .grow = 1, .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
-        UI_BUTTON(.text = LV_SYMBOL_REFRESH, .w = UI_SP(36), .h = UI_SP(DESK_H_CONTROL),
+        UI_BUTTON(.text = LV_SYMBOL_REFRESH, .w = UI_SP(36), .h = UI_SP(DESK_H_CONTROL), .pad = UI_ZERO,
                   .on_click = on_refresh_clicked, .user_data = (void *)(uintptr_t)DESK_APP_MARKETS);
     }
 

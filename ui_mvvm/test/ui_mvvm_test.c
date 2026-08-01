@@ -157,6 +157,32 @@ static int32_t ui_color_luma(ui_color_t c)
     return (r * 299 + g * 587 + b * 114) / 1000;
 }
 
+/**
+ * 数一数树里有多少个**可见**容器装不下自己的内容。
+ *
+ * 量的是溢出本身，不是"有没有画出滚动条"。多出来的滚动条只是溢出的一种表现，
+ * 而且是**可以被掩盖的**那种：把容器改成不可滚动，条没了，内容照样被裁掉。
+ * 所以指标必须盯着根因。允许溢出的只有一种容器 —— 明确要了滚动的那种，
+ * 因为那正是滚动的意义。
+ */
+static uint32_t count_overflow(lv_obj_t * obj)
+{
+    if(obj == NULL || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return 0;
+
+    uint32_t n = 0;
+    /* 明说了"允许溢出"的不算 —— 那是设计意图，不是意外 */
+    if(!lv_obj_has_flag(obj, LV_OBJ_FLAG_SCROLLABLE) &&
+       !lv_obj_has_flag(obj, LV_OBJ_FLAG_OVERFLOW_VISIBLE)) {
+        int32_t over = lv_obj_get_scroll_top(obj) + lv_obj_get_scroll_bottom(obj) +
+                       lv_obj_get_scroll_left(obj) + lv_obj_get_scroll_right(obj);
+        if(over > 0) n++;
+    }
+
+    uint32_t cnt = lv_obj_get_child_count(obj);
+    for(uint32_t i = 0; i < cnt; i++) n += count_overflow(lv_obj_get_child(obj, (int32_t)i));
+    return n;
+}
+
 /*--------------------------------
  * 模拟鼠标
  *
@@ -1571,6 +1597,69 @@ static void test_wm_core(void)
     desk_wm_deinit();
 }
 
+/* ---- 21a. 滚动是要明确要求的能力，不是布局容器自带的 ---- */
+static void test_scroll_opt_in(void)
+{
+    printf("test_scroll_opt_in\n");
+    lv_obj_t * scr = fresh_screen();
+
+    /* LVGL 给每个对象默认加了 SCROLLABLE，DSL 必须把它拿掉，`.scrollable` 才是唯一的开关。
+     *
+     * 关键在**带 `.style` 的容器**：为了不让共享样式被局部样式盖掉，这类容器不再走
+     * `ui_make_transparent()`，于是也就绕过了那次重置 —— 桌面上多出来的滚动条正是
+     * 这么来的，而且清一色出现在主题化的容器上（标题栏、菜单栏、Dock）。
+     * 所以这里两种都要测，光测朴素容器会漏掉真正回归的那一类。 */
+    lv_obj_t * plain = NULL;
+    lv_obj_t * themed = NULL;
+    lv_obj_t * scroller = NULL;
+    static lv_style_t probe_style;
+    lv_style_init(&probe_style);
+    lv_style_set_bg_opa(&probe_style, LV_OPA_COVER);
+
+    UI_MOUNT(scr) {
+        UI_VBOX(.ref = &plain, .w = UI_SP(100), .h = UI_SP(40)) {
+            UI_LABEL(.text = "a");
+            UI_LABEL(.text = "b");
+            UI_LABEL(.text = "c");        /* 故意装不下 */
+        }
+        UI_VBOX(.ref = &themed, .w = UI_SP(100), .h = UI_SP(40), .style = &probe_style) {
+            UI_LABEL(.text = "a");
+            UI_LABEL(.text = "b");
+            UI_LABEL(.text = "c");
+        }
+        UI_VBOX(.ref = &scroller, .w = UI_SP(100), .h = UI_SP(40), .scrollable = 1) {
+            UI_LABEL(.text = "a");
+            UI_LABEL(.text = "b");
+            UI_LABEL(.text = "c");
+        }
+    }
+
+    CHECK(plain && !lv_obj_has_flag(plain, LV_OBJ_FLAG_SCROLLABLE),
+          "a layout container must not scroll unless asked");
+    CHECK(themed && !lv_obj_has_flag(themed, LV_OBJ_FLAG_SCROLLABLE),
+          "a themed container must not scroll either");
+    CHECK(scroller && lv_obj_has_flag(scroller, LV_OBJ_FLAG_SCROLLABLE),
+          ".scrollable = 1 must opt in");
+
+    /* ---- 分轴内边距：固定高度的横条只能左右留白 ---- */
+    lv_obj_t * bar = NULL;
+    UI_MOUNT(scr) {
+        UI_HBOX(.ref = &bar, .w = UI_SP(200), .h = UI_SP(28),
+                .pad = UI_SP(12), .pad_y = UI_ZERO) {
+            UI_LABEL(.text = "menu");
+        }
+    }
+    lv_obj_update_layout(scr);
+    CHECK(bar != NULL, "bar missing");
+    if(bar) {
+        CHECK_INT(lv_obj_get_style_pad_left(bar, LV_PART_MAIN), ui_sp(12));
+        CHECK_INT(lv_obj_get_style_pad_top(bar, LV_PART_MAIN), 0);   /* .pad_y 压在 .pad 之后 */
+        CHECK_INT(count_overflow(bar), 0);                           /* 文字放得下了 */
+    }
+
+    lv_obj_clean(scr);
+}
+
 /* ---- 21b. 主题：换外观/换强调色是就地重绘，不重建 ---- */
 static void test_theme(void)
 {
@@ -1729,6 +1818,11 @@ static void test_desktop_wm_view(void)
     CHECK(wa.y2 < 720 - DESK_H_DOCK, "workarea must clear the dock");
     CHECK_INT(wa.x2, 1279);
 
+    /* 整个桌面建完，可见容器里不许有一条多余的滚动条。
+     * 这条同时守着两类错：不该滚的容器在滚，以及内边距把内容区吃没了 */
+    lv_obj_update_layout(scr);
+    CHECK_INT(count_overflow(scr), 0);
+
     /* ---- 2. spawn 一个窗口：壳显示出来，标题和内容都对 ---- */
     int32_t w1 = desk_wm_spawn(DESK_APP_WEATHER);
     pump(260);                                   /* 等出现动画跑完 */
@@ -1848,6 +1942,9 @@ static void test_desktop_wm_view(void)
     desk_chrome_launch(DESK_APP_MARKETS);                /* 再点就是调到前台，不是再开一个 */
     CHECK_INT(lv_subject_get_int(&desk_wm_count), 2);
     CHECK_INT(lv_subject_get_int(&desk_wm_focused), markets_id);
+
+    lv_obj_update_layout(scr);
+    CHECK_INT(count_overflow(scr), 0);   /* 开了几个窗口之后依然干净 */
 
     /* ---- 9. 改分辨率：工作区跟着变，窗口全部还在里面 ---- */
     lv_display_set_resolution(disp, 900, 600);
@@ -2004,6 +2101,7 @@ int main(void)
     test_responsive();
     test_json_csv();
     test_wm_core();
+    test_scroll_opt_in();
     test_theme();
     test_desktop_wm_view();
     test_modal();
