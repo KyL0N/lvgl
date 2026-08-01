@@ -25,6 +25,12 @@ extern "C" {
  *      TYPEDEFS
  **********************/
 
+/** 弹窗 id。0 必须留给"没有弹窗" */
+typedef enum {
+    DASHBOARD_DLG_NONE = 0,
+    DASHBOARD_DLG_CLEAR_LOG = 1,
+} dashboard_dialog_t;
+
 /** 页签 */
 typedef enum {
     DASHBOARD_PAGE_OVERVIEW = 0,
@@ -55,6 +61,9 @@ extern lv_subject_t vm_wifi;          /**< int: 0/1 */
 
 /* ---- 日志列表 ---- */
 extern lv_subject_t vm_log_count;     /**< int: 当前日志条数，UI_FOR 监听它 */
+
+/* ---- 弹窗 ---- */
+extern lv_subject_t vm_dialog;        /**< int: dashboard_dialog_t，0 = 无弹窗 */
 
 /**********************
  * GLOBAL PROTOTYPES

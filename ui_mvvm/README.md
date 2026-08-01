@@ -30,7 +30,7 @@ UI_CARD(.title = "CPU") {
 /* 没有控制器，没有句柄。lv_subject_set_int(&vm_cpu, 42) 就是全部 */
 ```
 
-这是一个**纯 add-on 层**：不修改 LVGL 一行代码，五个头文件加五个 `.c` 拷进工程即可用。
+这是一个**纯 add-on 层**：不修改 LVGL 一行代码，六个头文件加六个 `.c` 拷进工程即可用。
 
 ## 五分钟上手
 
@@ -129,7 +129,7 @@ void my_screen(lv_obj_t * scr)
 ```
 
 点一下按钮，label 和 bar 一起更新 —— 中间没有任何胶水代码。
-接下来看 [五大模块](#五大模块) 了解每一层的细节。
+接下来看 [六大模块](#六大模块) 了解每一层的细节。
 
 ### 从 LVGL 原生写法迁移
 
@@ -142,12 +142,13 @@ void my_screen(lv_obj_t * scr)
 | `if(state==A) 建A else 建B` | `UI_MATCH` + `UI_CASE` |
 | `for(i..n) 建行` + 手动清空重建 | `UI_FOR(.count=, .item_render=)` |
 | 后台线程里 `lv_label_set_text` (❌ 不安全) | `UI_ASYNC(.work=, .state=, .result_subject=)` |
+| `lv_msgbox_create` + 回调里判断按钮 | `UI_MODAL` + `UI_CASE`，结果写状态 |
 
 ## 目录
 
 - [五分钟上手](#五分钟上手)
 - [快速开始](#快速开始)
-- [五大模块](#五大模块)
+- [六大模块](#六大模块)
 - [MVVM 分层](#mvvm-分层)
 - [实测结论](#实测结论)
 - [权衡与局限](#权衡与局限)
@@ -173,13 +174,14 @@ ui_mvvm/
 ├── ui_widgets.h/.c        ② C99 指定初始化器组件模型
 ├── ui_reactive.h/.c       ③ 响应式控制指令集（v-show / v-if / v-for / match / computed）
 ├── ui_responsive.h/.c     ④ 多分辨率适配（屏幕尺寸即状态）
-├── ui_linux_async.h/.c    ⑤ 多线程异步支持
+├── ui_modal.h/.c          ⑤ 模态弹窗（顶层挂载 + 输入拦截 + 焦点接管）
+├── ui_linux_async.h/.c    ⑥ 多线程异步支持
 ├── ui_mvvm.h              总入口
 ├── demo/                  完整 MVVM 示例 + 自定义控件模板样板
-└── test/ui_mvvm_test.c    无显示器自检（128 项断言）
+└── test/ui_mvvm_test.c    无显示器自检（161 项断言）
 ```
 
-## 五大模块
+## 六大模块
 
 ### ① 声明式 DSL（`ui_declarative.h`）
 
@@ -429,7 +431,76 @@ UI_VBOX(.pad = UI_RV(8, 12, 16, 24),    /* 小屏 8px，大屏 24px */
 }
 ```
 
-### ⑤ 异步支持（`ui_linux_async.h`）
+### ⑤ 模态弹窗（`ui_modal.h`）
+
+弹窗和普通界面有两点本质不同，这个模块就是处理这两点：
+
+1. **它不属于声明它的那个容器。** 弹窗必须盖在所有内容之上，所以挂载点是
+   `lv_layer_top()`。`UI_MODAL` 会**忽略 `ui_parent`**，写在哪里都一样 —— 这是
+   全层唯一一个不遵守隐式父指针的宏，因为语义上就该如此。
+2. **"模态"意味着拦截输入。** 全屏遮罩吸收所有点击；键盘/编码器的输入组被临时接管，
+   只有弹窗里的控件能拿到焦点，关闭时原样还回去。
+
+用法就是 `UI_MATCH`，因为它本质上就是"挂在顶层 + 带遮罩"的 UI_MATCH：
+
+```c
+typedef enum { DLG_NONE = 0, DLG_CLEAR_LOG } dialog_id_t;   /* 0 必须是 NONE */
+UI_SUBJECT_INT(vm_dialog);
+
+/* 声明一次，通常放在根视图末尾 */
+UI_MODAL(&vm_dialog, .dismissible = 1) {
+    UI_CASE(DLG_CLEAR_LOG, clear_log_dialog)
+}
+
+/* 任何地方打开：写状态即可，和切页签是同一种写法 */
+UI_BUTTON(.text = "Clear...", .click_set = &vm_dialog, .click_value = DLG_CLEAR_LOG);
+```
+
+弹窗本体用 `UI_DIALOG`，块内容落在按钮行：
+
+```c
+static UI_FRAGMENT(clear_log_dialog)
+{
+    UI_DIALOG(.title = "Clear log?", .text = "All entries will be removed.") {
+        UI_BUTTON(.text = "Cancel", UI_CLOSES(&vm_dialog));   /* 纯属性，零回调 */
+        UI_BUTTON(.text = "Clear",  .on_click = on_clear_confirmed);
+    }
+}
+```
+
+#### 结果怎么传回来
+
+这是弹窗最容易写歪的地方。常见做法是让弹窗函数返回一个值，或者塞一个
+`on_result(bool ok)` 回调 —— 两种都会把调用方和弹窗耦死。
+
+在 MVVM 里答案很简单：**弹窗不返回任何东西，它只写状态**。
+
+- "取消" → `UI_CLOSES(&vm_dialog)`，把状态置 0，一行回调都不用写。
+- "确定" → 调 ViewModel 的命令；命令做完自己 `ui_modal_close()`。
+- 关心结果的地方去观察那个业务状态，而不是等弹窗的返回值。
+
+```c
+void dashboard_vm_log_clear(void)      /* ViewModel 里 */
+{
+    log_count = 0;
+    lv_subject_set_int(&vm_log_count, 0);
+    ui_modal_close(&vm_dialog);        /* 命令做完顺手关掉 */
+}
+```
+
+#### 其它行为
+
+- **点遮罩关闭**：`.dismissible = 1`。子控件的点击会冒泡到遮罩，内部按 target 区分，
+  点弹窗本体不会误关。
+- **ESC / 返回键关闭**：默认开启（`.close_on_esc = 2` 可关掉）。实现方式是渲染后给
+  子树打开 `LV_OBJ_FLAG_EVENT_BUBBLE`，按键冒泡到宿主。
+- **焦点接管**：渲染期间把 `lv_group_set_default()` 指向弹窗自己的组，于是新建控件
+  自动进组 —— 这正是 LVGL 设计这个 API 的用途，不需要手工遍历子树。
+- **弹窗叠加**：用两个不同的 subject 各声明一个 `UI_MODAL`，后打开的自动在上面。
+- **重复声明安全**：对同一个 subject 再次 `UI_MODAL` 会替换旧宿主，不会叠加。
+  所以把它写在会被 `UI_MATCH` 重建的视图里也不会泄漏。
+
+### ⑥ 异步支持（`ui_linux_async.h`）
 
 ```c
 static void fetch_work(ui_async_task_t * task) {     /* 工作线程 */
@@ -492,14 +563,14 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**128 项断言**覆盖建树、绑定、响应式指令、多分辨率、异步全链路、自定义控件模板和示例页面，
+**161 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步全链路、自定义控件模板和示例页面，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 128/128 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 128/128 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 161/161 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 161/161 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -660,6 +731,12 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 
 配置：`ui_responsive_init` `ui_responsive_deinit` `ui_responsive_set_breakpoints`
 `ui_responsive_set_design_width` `ui_responsive_set_scale`
+
+### 模态弹窗
+
+`UI_MODAL(&subject, .dismissible=, .close_on_esc=, .no_focus_trap=, .scrim=)` +
+`UI_CASE` / `UI_DEFAULT`；`UI_DIALOG(.title=, .text=, .max_w=)`；
+`UI_CLOSES(&subject)`；`ui_modal_open` `ui_modal_close` `ui_modal_is_open` `ui_modal_destroy`
 
 ### 异步
 

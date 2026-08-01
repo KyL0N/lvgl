@@ -118,6 +118,23 @@ static const char * nth_label_text(lv_obj_t * root, uint32_t n)
     return label ? lv_label_get_text(label) : NULL;
 }
 
+/** 按标题找按钮，用来在没有句柄的前提下模拟点击 */
+static lv_obj_t * find_button(lv_obj_t * parent, const char * text)
+{
+    uint32_t cnt = lv_obj_get_child_count(parent);
+    for(uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t * child = lv_obj_get_child(parent, (int32_t)i);
+        if(lv_obj_check_type(child, &lv_button_class)) {
+            uint32_t skip = 0;
+            lv_obj_t * label = find_label(child, &skip);
+            if(label && strcmp(lv_label_get_text(label), text) == 0) return child;
+        }
+        lv_obj_t * found = find_button(child, text);
+        if(found) return found;
+    }
+    return NULL;
+}
+
 /**********************
  *   TEST CASES
  **********************/
@@ -916,7 +933,186 @@ static void test_responsive(void)
     lv_display_set_resolution(disp, 240, 320);          /* 恢复，免得影响后续用例 */
 }
 
-/* ---- 19. 完整示例页面 ---- */
+/* ---- 19. 模态弹窗 ---- */
+typedef enum { DLG_NONE = 0, DLG_DELETE = 1, DLG_ABOUT = 2 } test_dialog_t;
+
+static lv_subject_t t_dialog;
+static lv_subject_t t_deleted;
+static int delete_dlg_renders;
+static int about_dlg_renders;
+
+static UI_FRAGMENT(delete_dialog)
+{
+    delete_dlg_renders++;
+    UI_DIALOG(.title = "Delete?", .text = "This cannot be undone.") {
+        UI_BUTTON(.text = "Cancel", UI_CLOSES(&t_dialog));
+        UI_BUTTON(.text = "Delete", .click_set = &t_deleted, .click_value = 1);
+    }
+}
+
+static UI_FRAGMENT(about_dialog)
+{
+    about_dlg_renders++;
+    UI_DIALOG(.title = "About") {
+        UI_BUTTON(.text = "OK", UI_CLOSES(&t_dialog));
+    }
+}
+
+/** 找到弹窗宿主：它是 lv_layer_top() 的子节点 */
+static lv_obj_t * modal_host(void)
+{
+    lv_obj_t * layer = lv_layer_top();
+    return lv_obj_get_child_count(layer) > 0 ? lv_obj_get_child(layer, 0) : NULL;
+}
+
+static void test_modal(void)
+{
+    printf("test_modal\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_init_int(&t_dialog, DLG_NONE);
+    lv_subject_init_int(&t_deleted, 0);
+    delete_dlg_renders = 0;
+    about_dlg_renders = 0;
+
+    /* 弹窗声明在普通界面里，但它不该变成这里的子节点 */
+    lv_obj_t * page = NULL;
+    UI_MOUNT(scr) {
+        UI_VBOX(.ref = &page) {
+            UI_BUTTON(.text = "Delete...", .click_set = &t_dialog, .click_value = DLG_DELETE);
+
+            UI_MODAL(&t_dialog, .dismissible = 1) {
+                UI_CASE(DLG_DELETE, delete_dialog)
+                UI_CASE(DLG_ABOUT,  about_dialog)
+            }
+        }
+    }
+
+    /* 挂在 layer_top 上，而不是声明处的容器里 */
+    CHECK_INT(lv_obj_get_child_count(page), 1);          /* 只有那个按钮 */
+    lv_obj_t * host = modal_host();
+    CHECK(host != NULL, "modal host should live on lv_layer_top()");
+
+    /* 初始关闭：宿主隐藏 -> 不参与命中测试，触摸落到下面的界面 */
+    CHECK(lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "should start closed");
+    CHECK_INT(delete_dlg_renders, 0);
+
+    /* 打开 */
+    lv_subject_set_int(&t_dialog, DLG_DELETE);
+    CHECK(!lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "should be visible when opened");
+    CHECK(lv_obj_has_flag(host, LV_OBJ_FLAG_CLICKABLE), "scrim must absorb input");
+    CHECK_INT(delete_dlg_renders, 1);
+    CHECK_INT(about_dlg_renders, 0);                     /* 未命中的分支不渲染 */
+    CHECK_STR(nth_label_text(host, 0), "Delete?");
+
+    /* 换一个弹窗：旧的销毁、新的渲染 */
+    lv_subject_set_int(&t_dialog, DLG_ABOUT);
+    CHECK_INT(about_dlg_renders, 1);
+    CHECK_STR(nth_label_text(host, 0), "About");
+
+    /* 关闭：内容销毁、宿主隐藏 */
+    lv_subject_set_int(&t_dialog, DLG_NONE);
+    CHECK(lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "should hide when closed");
+
+    /* 弹窗里的按钮把结果写回状态 —— 这就是 MVVM 里的"返回值" */
+    lv_subject_set_int(&t_dialog, DLG_DELETE);
+    CHECK_INT(lv_subject_get_int(&t_deleted), 0);
+
+    lv_obj_t * confirm = find_button(host, "Delete");
+    CHECK(confirm != NULL, "Delete button not found in the dialog");
+    if(confirm) lv_obj_send_event(confirm, LV_EVENT_CLICKED, NULL);
+    CHECK_INT(lv_subject_get_int(&t_deleted), 1);       /* 结果写进了状态 */
+
+    /* "Cancel" 只靠属性就能关闭弹窗，不需要任何回调 */
+    lv_obj_t * cancel = find_button(host, "Cancel");
+    CHECK(cancel != NULL, "Cancel button not found");
+    if(cancel) lv_obj_send_event(cancel, LV_EVENT_CLICKED, NULL);
+    CHECK_INT(lv_subject_get_int(&t_dialog), DLG_NONE);
+    CHECK(lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "cancel should close the modal");
+
+    /* 点遮罩空白处关闭 */
+    lv_subject_set_int(&t_dialog, DLG_ABOUT);
+    CHECK(!lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "should be open");
+    lv_obj_send_event(host, LV_EVENT_CLICKED, NULL);     /* target == host = 点在遮罩上 */
+    CHECK_INT(lv_subject_get_int(&t_dialog), DLG_NONE);
+
+    /* 对同一个 subject 重复声明是安全的：宿主被替换而不是叠加 */
+    lv_subject_set_int(&t_dialog, DLG_NONE);
+    UI_MOUNT(scr) {
+        UI_MODAL(&t_dialog) {
+            UI_CASE(DLG_ABOUT, about_dialog)
+        }
+    }
+    CHECK_INT(lv_obj_get_child_count(lv_layer_top()), 1);
+
+    ui_modal_destroy(&t_dialog);
+    CHECK_INT(lv_obj_get_child_count(lv_layer_top()), 0);
+
+    lv_subject_deinit(&t_dialog);
+    lv_subject_deinit(&t_deleted);
+}
+
+/* ---- 20. 模态的焦点接管（键盘/编码器） ---- */
+static lv_subject_t t_focus_dialog;
+
+static UI_FRAGMENT(two_button_dialog)
+{
+    UI_DIALOG(.title = "Pick") {
+        UI_BUTTON(.text = "A");
+        UI_BUTTON(.text = "B");
+    }
+}
+
+static void dummy_read_cb(lv_indev_t * indev, lv_indev_data_t * data)
+{
+    LV_UNUSED(indev);
+    data->state = LV_INDEV_STATE_RELEASED;
+}
+
+static void test_modal_focus_trap(void)
+{
+    printf("test_modal_focus_trap\n");
+    lv_obj_t * scr = fresh_screen();
+
+    /* 造一个键盘输入设备和一个"页面组" */
+    lv_indev_t * kb = lv_indev_create();
+    lv_indev_set_type(kb, LV_INDEV_TYPE_KEYPAD);
+    lv_indev_set_read_cb(kb, dummy_read_cb);
+
+    lv_group_t * page_group = lv_group_create();
+    lv_indev_set_group(kb, page_group);
+
+    lv_subject_init_int(&t_focus_dialog, 0);
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_BUTTON(.text = "open");
+            UI_MODAL(&t_focus_dialog) {
+                UI_CASE(1, two_button_dialog)
+            }
+        }
+    }
+
+    CHECK(lv_indev_get_group(kb) == page_group, "should start on the page group");
+
+    /* 打开弹窗：输入组被接管，页面上的控件拿不到焦点了 */
+    lv_subject_set_int(&t_focus_dialog, 1);
+    lv_group_t * modal_group = lv_indev_get_group(kb);
+    CHECK(modal_group != page_group, "modal should take over the input group");
+    CHECK(modal_group != NULL, "modal group must exist");
+    CHECK_INT(lv_group_get_obj_count(modal_group), 2);   /* 只有弹窗里那两个按钮 */
+
+    /* 关闭：原来的组原样还回去 */
+    lv_subject_set_int(&t_focus_dialog, 0);
+    CHECK(lv_indev_get_group(kb) == page_group, "input group must be restored on close");
+
+    ui_modal_destroy(&t_focus_dialog);
+    lv_subject_deinit(&t_focus_dialog);
+    lv_group_delete(page_group);
+    lv_indev_delete(kb);
+}
+
+/* ---- 21. 完整示例页面 ---- */
 static void test_dashboard_demo(void)
 {
     printf("test_dashboard_demo\n");
@@ -947,8 +1143,23 @@ static void test_dashboard_demo(void)
     dashboard_vm_log_add("reconnected");
     CHECK_INT(lv_subject_get_int(&vm_log_count), 3);
 
+    /* 确认弹窗：打开 -> 命令执行 -> 弹窗自己关掉，全程只有状态在动 */
+    CHECK_INT(lv_subject_get_int(&vm_log_count), 3);
+    lv_subject_set_int(&vm_dialog, DASHBOARD_DLG_CLEAR_LOG);
+    lv_obj_t * dlg_host = lv_obj_get_child(lv_layer_top(), 0);
+    CHECK(dlg_host && !lv_obj_has_flag(dlg_host, LV_OBJ_FLAG_HIDDEN), "confirm dialog should open");
+
+    lv_obj_t * clear_btn = find_button(dlg_host, "Clear");
+    CHECK(clear_btn != NULL, "Clear button missing");
+    if(clear_btn) lv_obj_send_event(clear_btn, LV_EVENT_CLICKED, NULL);
+
+    CHECK_INT(lv_subject_get_int(&vm_log_count), 0);             /* 命令执行了 */
+    CHECK_INT(lv_subject_get_int(&vm_dialog), DASHBOARD_DLG_NONE);
+    CHECK(lv_obj_has_flag(dlg_host, LV_OBJ_FLAG_HIDDEN), "dialog should close itself");
+
     /* 状态在视图之外独立存在：整屏销毁后依然可用（句柄解耦的直接体现） */
     lv_obj_clean(scr);
+    ui_modal_destroy(NULL);
     dashboard_vm_sample(10, 10);
     CHECK_STR(lv_subject_get_string(&vm_health), "OK (peak 10%)");
 
@@ -989,6 +1200,8 @@ int main(void)
     test_when_props();
     test_computed_int2();
     test_responsive();
+    test_modal();
+    test_modal_focus_trap();
     test_dashboard_demo();
 
     ui_async_deinit();

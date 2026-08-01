@@ -95,6 +95,7 @@ typedef struct {
     int32_t        values[UI_MATCH_MAX_CASES];
     ui_render_cb_t renders[UI_MATCH_MAX_CASES];
     ui_render_cb_t default_render;
+    void *         impl;   /**< 内部用：给复用本结构的模块（如 UI_MODAL）存私有句柄 */
 } ui_match_builder_t;
 
 /** 计算属性的计算函数 */

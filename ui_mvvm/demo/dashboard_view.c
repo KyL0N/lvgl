@@ -37,6 +37,7 @@
  **********************/
 
 static void on_probe_clicked(lv_event_t * e);
+static void on_clear_confirmed(lv_event_t * e);
 
 /*--------------------------------------------------------------------------
  * 可复用组件：一张指标卡
@@ -88,6 +89,18 @@ static UI_FRAGMENT(probe_error_view)
     UI_LABEL(.text = "Probe failed", .color = COLOR_WARN);
 }
 
+/** 确认弹窗：整个流程没有回调返回值，全靠状态 */
+static UI_FRAGMENT(clear_log_dialog)
+{
+    UI_DIALOG(.title = "Clear log?", .text = "All entries will be removed.",
+              .title_color = COLOR_WARN) {
+        /* 取消：纯属性，一行回调都不用写 */
+        UI_BUTTON(.text = "Cancel", UI_CLOSES(&vm_dialog));
+        /* 确定：调 ViewModel 的命令，命令内部会自己关掉弹窗 */
+        UI_BUTTON(.text = "Clear", .on_click = on_clear_confirmed, .bg = COLOR_WARN);
+    }
+}
+
 /** 列表项：日志一行 */
 static UI_ITEM(log_item)
 {
@@ -132,9 +145,13 @@ static UI_FRAGMENT(overview_page)
 
         /* v-for：只需要维护"条数" */
         UI_CARD(.title = "Log", .grow = 1, .h = UI_FILL, .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
-            UI_VBOX(.h = UI_FILL, .scrollable = 1) {
+            UI_VBOX(.h = UI_FILL, .grow = 1, .scrollable = 1) {
                 UI_FOR(.count = &vm_log_count, .item_render = log_item, .incremental = 1);
             }
+            /* 打开弹窗 = 写状态，和切页签是同一种写法 */
+            UI_BUTTON(.text = "Clear...", .click_set = &vm_dialog,
+                      .click_value = DASHBOARD_DLG_CLEAR_LOG,
+                      .disable_if = &vm_log_count, .disable_if_eq = 0);
         }
     }
 }
@@ -189,6 +206,12 @@ void dashboard_create(lv_obj_t * parent)
             }
         }
     }
+
+    /* 模态弹窗挂在 lv_layer_top() 上，与上面的树无关，写在哪都一样。
+     * 声明一次即可，之后靠 vm_dialog 这个状态开关 */
+    UI_MODAL(&vm_dialog, .dismissible = 1) {
+        UI_CASE(DASHBOARD_DLG_CLEAR_LOG, clear_log_dialog)
+    }
 }
 
 /**********************
@@ -199,4 +222,10 @@ static void on_probe_clicked(lv_event_t * e)
 {
     LV_UNUSED(e);
     dashboard_vm_probe();
+}
+
+static void on_clear_confirmed(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    dashboard_vm_log_clear();
 }

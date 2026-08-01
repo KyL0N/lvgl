@@ -33,6 +33,7 @@ UI_SUBJECT_INT(vm_brightness);
 UI_SUBJECT_INT(vm_dark_mode);
 UI_SUBJECT_INT(vm_wifi);
 UI_SUBJECT_INT(vm_log_count);
+UI_SUBJECT_INT(vm_dialog);
 UI_SUBJECT_STRING(vm_health, 48);
 UI_SUBJECT_STRING(vm_probe_result, UI_ASYNC_SHELL_MAX);
 
@@ -63,6 +64,7 @@ void dashboard_vm_init(void)
     UI_SUBJECT_INT_INIT(vm_dark_mode, 1);
     UI_SUBJECT_INT_INIT(vm_wifi, 1);
     UI_SUBJECT_INT_INIT(vm_log_count, 0);
+    UI_SUBJECT_INT_INIT(vm_dialog, DASHBOARD_DLG_NONE);
     UI_SUBJECT_STRING_INIT(vm_health, "unknown");
     UI_SUBJECT_STRING_INIT(vm_probe_result, "");
 
@@ -91,6 +93,7 @@ void dashboard_vm_deinit(void)
     lv_subject_deinit(&vm_dark_mode);
     lv_subject_deinit(&vm_wifi);
     lv_subject_deinit(&vm_log_count);
+    lv_subject_deinit(&vm_dialog);
 }
 
 const char * dashboard_vm_log_at(uint32_t index)
@@ -120,6 +123,7 @@ void dashboard_vm_log_clear(void)
 {
     log_count = 0;
     lv_subject_set_int(&vm_log_count, 0);
+    ui_modal_close(&vm_dialog);      /* 命令做完顺手关掉确认框 */
 }
 
 void dashboard_vm_probe(void)
