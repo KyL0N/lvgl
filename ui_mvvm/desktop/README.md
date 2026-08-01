@@ -38,6 +38,8 @@ check_shell_matches_model(w2, "after drag commit");    /* 逐字段相等 = 没�
 | `desk_wm_view.c` | 窗口壳池、几何/层级观察者、拖拽与八向缩放、交通灯、动画 |
 | `desk_chrome.c` | 壁纸、菜单栏、Dock |
 | `desk_apps.c` | 窗口里装的应用内容 |
+| `desk_datetime.h/.c` | 日期时间选择器的状态与历法。**不认识任何控件**，可单测 |
+| `desk_calendar.c` | 用按钮矩阵画的月历 |
 | `desk_theme.h/.c` | 设计系统：颜色、排版、尺寸、动效四类 token 的唯一出处 |
 | `desktop_vm.c` | 只剩数据：天气、行情、系统、设置 |
 | `desktop_view.c` | 装配，外加"屏幕尺寸 → 工作区"那根线 |
@@ -54,8 +56,9 @@ cmake -S ui_mvvm -B build/ui_mvvm && cmake --build build/ui_mvvm -j
 ./build/ui_mvvm/ui_desktop_shot out
 ```
 
-导出九张 BMP：默认桌面 / 拖拽中带贴边预览 / 左右分屏 / 四宫格 /
-单窗口最大化 / 启动器弹窗 / 换成 800×480 / 浅色外观 / 换成紫色强调色。仓库里带了一个 BMP→PNG 的小脚本，
+导出十一张 BMP：默认桌面 / 拖拽中带贴边预览 / 左右分屏 / 四宫格 /
+单窗口最大化 / 启动器弹窗 / 换成 800×480 / 浅色外观 / 换成紫色强调色 /
+时间选择器（明暗各一张）。仓库里带了一个 BMP→PNG 的小脚本，
 用 Python 标准库即可，无需 Pillow。
 
 ## 主题：照着 macOS 的设计系统做
@@ -144,6 +147,32 @@ CHECK_INT(count_overflow(scr), 0);
 
 顺带补上了 DSL 缺的 `.pad_x` / `.pad_y`：固定高度的横条只能左右留白，
 四周一刀切必然溢出。
+
+## 日期时间选择器
+
+`Date & Time` 这个应用：时分秒三个 `lv_roller`，月历一个 `lv_buttonmatrix`
+（不是 42 个按钮），精确到秒。
+
+它没有一个"当前选的是几号"之类的局部变量 —— 年月日时分秒各是一个状态，
+界面全是它们的函数：顶上那行预览是六个状态的计算属性，日历高亮由日号算出来，
+roller 双向绑定。滚一下秒的滚轮，上面那行字自己就变了。
+
+历法在 `desk_datetime.c`，**不认识任何 LVGL 控件**，所以闰年、每月天数、
+星期几、日号↔格号换算全都能脱离界面断言。其中一条是这类选择器最常见的 bug：
+
+```c
+/* 1 月 31 日翻到 2 月，日号必须被钳成 28，否则会得到"2 月 31 日" */
+desk_datetime_shift_month(1);
+CHECK_INT(lv_subject_get_int(&desk_pick_day), 28);
+```
+
+### 按钮矩阵的一个坑
+
+`lv_buttonmatrix_set_map()` **不会清掉 ctrl 标志**：按钮数没变时
+`allocate_button_areas_and_controls()` 直接返回，ctrl 数组原样留着。
+日历永远是 49 格，所以那条重新分配的路一次也走不到 —— 上个月的高亮和
+空格隐藏位会全部留下来，换月之后本月有日期的格子还是隐藏的。
+重画前必须自己 `clear_button_ctrl_all()` 一次。两种表现各有断言。
 
 ## 响应式在这里的四处发力
 

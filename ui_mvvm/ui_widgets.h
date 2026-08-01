@@ -170,6 +170,20 @@ typedef struct {
     void *            user_data;
 } UI_TitleBarProps;
 
+/**
+ * 按钮矩阵。一个控件画一整片按钮，日历、键盘、分段控件都靠它。
+ * `.map` 是 LVGL 那套 NULL 结尾的字符串表，`"\n"` 换行。
+ */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char * const * map;      /**< NULL 结尾；内容需在控件存续期间有效 */
+    lv_event_cb_t     on_click;    /**< 用 lv_buttonmatrix_get_selected_button() 取下标 */
+    void *            user_data;
+    uint8_t           one_checked; /**< 同时只有一个按钮处于选中态 */
+    /** int 状态：哪个下标处于选中态，负数表示都不选。让"选中"成为状态的函数 */
+    lv_subject_t *    checked;
+} UI_ButtonMatrixProps;
+
 /** 列表行：左侧文字 + 右侧值（值可绑定状态） */
 typedef struct {
     UI_COMMON_FIELDS
@@ -197,6 +211,7 @@ lv_obj_t * ui_checkbox_create(lv_obj_t * parent, const UI_CheckboxProps * p);
 lv_obj_t * ui_arc_create(lv_obj_t * parent, const UI_ArcProps * p);
 lv_obj_t * ui_dropdown_create(lv_obj_t * parent, const UI_DropdownProps * p);
 lv_obj_t * ui_roller_create(lv_obj_t * parent, const UI_RollerProps * p);
+lv_obj_t * ui_buttonmatrix_create(lv_obj_t * parent, const UI_ButtonMatrixProps * p);
 lv_obj_t * ui_image_create(lv_obj_t * parent, const UI_ImageProps * p);
 lv_obj_t * ui_spinner_create(lv_obj_t * parent, const UI_SpinnerProps * p);
 lv_obj_t * ui_textarea_create(lv_obj_t * parent, const UI_TextareaProps * p);
@@ -298,6 +313,7 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p);
 #define UI_ARC(...)       ui_arc_create(ui_parent,      &UI_PROPS_OF(UI_ArcProps, __VA_ARGS__))
 #define UI_DROPDOWN(...)  ui_dropdown_create(ui_parent, &UI_PROPS_OF(UI_DropdownProps, __VA_ARGS__))
 #define UI_ROLLER(...)    ui_roller_create(ui_parent,   &UI_PROPS_OF(UI_RollerProps, __VA_ARGS__))
+#define UI_BTNMATRIX(...) ui_buttonmatrix_create(ui_parent, &UI_PROPS_OF(UI_ButtonMatrixProps, __VA_ARGS__))
 #define UI_IMAGE(...)     ui_image_create(ui_parent,    &UI_PROPS_OF(UI_ImageProps, __VA_ARGS__))
 #define UI_SPINNER(...)   ui_spinner_create(ui_parent,  &UI_PROPS_OF(UI_SpinnerProps, __VA_ARGS__))
 #define UI_TEXTAREA(...)  ui_textarea_create(ui_parent, &UI_PROPS_OF(UI_TextareaProps, __VA_ARGS__))

@@ -163,6 +163,10 @@ typedef enum {
     DESK_STYLE_W_FIELD,            /**< 输入框、下拉框 */
     DESK_STYLE_W_FIELD_FOCUSED,
     DESK_STYLE_W_SCROLLBAR,        /**< macOS 那种细的、悬浮的滚动条 */
+    DESK_STYLE_W_ROLLER_SEL,       /**< 滚轮选中的那一行 */
+    DESK_STYLE_W_CAL_CELL,         /**< 日历格子（按钮矩阵的 ITEMS） */
+    DESK_STYLE_W_CAL_CELL_SEL,     /**< 选中那天，实心强调色 */
+    DESK_STYLE_W_CAL_CELL_PRESSED,
 
     /** 强调色色板。第 i 格是 `DESK_STYLE_SWATCH + i`，必须放在最后 */
     DESK_STYLE_SWATCH,

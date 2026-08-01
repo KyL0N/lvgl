@@ -20,6 +20,7 @@
 #include "../desktop/desk_chrome.h"
 #include "../desktop/desk_apps.h"
 #include "../desktop/desk_theme.h"
+#include "../desktop/desk_datetime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -128,6 +129,32 @@ static const char * nth_label_text(lv_obj_t * root, uint32_t n)
     uint32_t skip = n;
     lv_obj_t * label = find_label(root, &skip);
     return label ? lv_label_get_text(label) : NULL;
+}
+
+/** 递归找第一个指定类型的控件 */
+static lv_obj_t * find_class(lv_obj_t * parent, const lv_obj_class_t * cls)
+{
+    if(parent == NULL) return NULL;
+    uint32_t cnt = lv_obj_get_child_count(parent);
+    for(uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t * child = lv_obj_get_child(parent, (int32_t)i);
+        if(lv_obj_check_type(child, cls)) return child;
+        lv_obj_t * found = find_class(child, cls);
+        if(found) return found;
+    }
+    return NULL;
+}
+
+static uint32_t count_class(lv_obj_t * parent, const lv_obj_class_t * cls)
+{
+    if(parent == NULL) return 0;
+    uint32_t n = 0, cnt = lv_obj_get_child_count(parent);
+    for(uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t * child = lv_obj_get_child(parent, (int32_t)i);
+        if(lv_obj_check_type(child, cls)) n++;
+        n += count_class(child, cls);
+    }
+    return n;
 }
 
 /** 递归找一个文本完全匹配的 label */
@@ -1597,6 +1624,102 @@ static void test_wm_core(void)
     desk_wm_deinit();
 }
 
+/* ---- 20b. 日期时间选择器：历法是纯函数，先脱离界面把它钉死 ---- */
+static void test_datetime(void)
+{
+    printf("test_datetime\n");
+
+    /* ---- 闰年与每月天数 ---- */
+    CHECK(desk_dt_is_leap(2024), "2024 is a leap year");
+    CHECK(!desk_dt_is_leap(2025), "2025 is not");
+    CHECK(!desk_dt_is_leap(1900), "1900 is not (century rule)");
+    CHECK(desk_dt_is_leap(2000), "2000 is (400 rule)");
+    CHECK_INT(desk_dt_days_in_month(2024, 2), 29);
+    CHECK_INT(desk_dt_days_in_month(2025, 2), 28);
+    CHECK_INT(desk_dt_days_in_month(2025, 1), 31);
+    CHECK_INT(desk_dt_days_in_month(2025, 4), 30);
+    CHECK_INT(desk_dt_days_in_month(2025, 13), 0);   /* 非法月份 */
+
+    /* ---- 星期几。拿几个已知日期对齐 ---- */
+    CHECK_INT(desk_dt_weekday(2000, 1, 1), 6);       /* 2000-01-01 是周六 */
+    CHECK_INT(desk_dt_weekday(2024, 2, 29), 4);      /* 闰日是周四 */
+    CHECK_INT(desk_dt_weekday(2026, 8, 1), 6);
+    CHECK_INT(desk_dt_weekday(1970, 1, 1), 4);       /* 纪元那天是周四 */
+
+    /* ---- 格号换算：日号 <-> 按钮矩阵下标，两个方向必须自洽 ---- */
+    bool roundtrip = true;
+    for(int32_t m = 1; m <= 12; m++) {
+        int32_t dim = desk_dt_days_in_month(2026, m);
+        for(int32_t d = 1; d <= dim; d++) {
+            int32_t cell = desk_dt_cell_of_day(2026, m, d);
+            if(cell < DESK_CAL_HEAD) roundtrip = false;               /* 不能落进星期名那行 */
+            if(cell >= DESK_CAL_HEAD + DESK_CAL_CELLS) roundtrip = false;  /* 也不能溢出 6 行 */
+            if(desk_dt_day_of_cell(2026, m, cell) != d) roundtrip = false;
+        }
+    }
+    CHECK(roundtrip, "day <-> cell must round-trip and stay inside the grid");
+    CHECK_INT(desk_dt_cell_of_day(2026, 8, 32), -1);          /* 非法日号 */
+    CHECK_INT(desk_dt_day_of_cell(2026, 8, 0), 0);            /* 星期名那格不是日期 */
+
+    /* 六行 42 格够不够？最坏情况是 31 天的月份从周六开始（前面空 6 格）*/
+    bool fits = true;
+    for(int32_t lead = 0; lead < 7; lead++) {
+        if(lead + 31 > DESK_CAL_CELLS) fits = false;
+    }
+    CHECK(fits, "6 rows must hold any month, even 31 days starting on Saturday");
+
+    /* ---- 状态与命令 ---- */
+    desk_datetime_init();
+
+    lv_subject_set_int(&desk_pick_year, 2025);
+    lv_subject_set_int(&desk_pick_month, 1);
+    lv_subject_set_int(&desk_pick_day, 31);
+    lv_subject_set_int(&desk_pick_hour, 23);
+    lv_subject_set_int(&desk_pick_min, 5);
+    lv_subject_set_int(&desk_pick_sec, 9);
+
+    /* 预览是六个状态的计算属性，秒也在里面 —— 这就是"精确到秒" */
+    CHECK_STR(lv_subject_get_string(&desk_pick_text), "2025-01-31 23:05:09");
+    CHECK_STR(lv_subject_get_string(&desk_pick_month_text), "January 2025");
+    CHECK_INT(lv_subject_get_int(&desk_pick_cell), desk_dt_cell_of_day(2025, 1, 31));
+
+    /* 1 月 31 日翻到 2 月：日号必须被钳成 28，否则就得到"2 月 31 日" */
+    desk_datetime_shift_month(1);
+    CHECK_INT(lv_subject_get_int(&desk_pick_month), 2);
+    CHECK_INT(lv_subject_get_int(&desk_pick_day), 28);
+    CHECK_STR(lv_subject_get_string(&desk_pick_text), "2025-02-28 23:05:09");
+
+    /* 跨年，两个方向都要对 */
+    lv_subject_set_int(&desk_pick_month, 12);
+    desk_datetime_shift_month(1);
+    CHECK_INT(lv_subject_get_int(&desk_pick_year), 2026);
+    CHECK_INT(lv_subject_get_int(&desk_pick_month), 1);
+    desk_datetime_shift_month(-1);
+    CHECK_INT(lv_subject_get_int(&desk_pick_year), 2025);
+    CHECK_INT(lv_subject_get_int(&desk_pick_month), 12);
+    desk_datetime_shift_month(-14);                  /* 一次跨多年 */
+    CHECK_INT(lv_subject_get_int(&desk_pick_year), 2024);
+    CHECK_INT(lv_subject_get_int(&desk_pick_month), 10);
+
+    /* 闰年 2 月能选到 29 号 */
+    lv_subject_set_int(&desk_pick_year, 2024);
+    lv_subject_set_int(&desk_pick_month, 2);
+    desk_datetime_pick_day(29);
+    CHECK_INT(lv_subject_get_int(&desk_pick_day), 29);
+    desk_datetime_pick_day(30);                      /* 越界的忽略掉，不是钳 */
+    CHECK_INT(lv_subject_get_int(&desk_pick_day), 29);
+    desk_datetime_pick_day(0);
+    CHECK_INT(lv_subject_get_int(&desk_pick_day), 29);
+
+    /* roller 选项串 */
+    const char * h = desk_dt_options_24();
+    const char * m = desk_dt_options_60();
+    CHECK(h && lv_strncmp(h, "00\n01\n02", 8) == 0, "hour options start at 00");
+    CHECK(m && lv_strlen(m) == 60 * 3 - 1, "minute options hold exactly 60 entries");
+
+    desk_datetime_deinit();
+}
+
 /* ---- 21a. 滚动是要明确要求的能力，不是布局容器自带的 ---- */
 static void test_scroll_opt_in(void)
 {
@@ -1640,6 +1763,16 @@ static void test_scroll_opt_in(void)
           "a themed container must not scroll either");
     CHECK(scroller && lv_obj_has_flag(scroller, LV_OBJ_FLAG_SCROLLABLE),
           ".scrollable = 1 must opt in");
+
+    /* LVGL 默认主题给每个 lv_obj 一套"卡片"外观。布局容器不该继承它，
+     * 否则窗口里会凭空多出一圈圆角描边 —— 这和上面的滚动条是同一个根因，
+     * 所以一起钉住：圆角、边框、底色三样都不许漏进来 */
+    CHECK_INT(lv_obj_get_style_radius(plain, LV_PART_MAIN), 0);
+    CHECK_INT(lv_obj_get_style_border_width(plain, LV_PART_MAIN), 0);
+    CHECK_INT(lv_obj_get_style_radius(themed, LV_PART_MAIN), 0);
+    CHECK_INT(lv_obj_get_style_border_width(themed, LV_PART_MAIN), 0);
+    /* 但主题化容器自己那份共享样式必须还在 */
+    CHECK_INT(lv_obj_get_style_bg_opa(themed, LV_PART_MAIN), LV_OPA_COVER);
 
     /* ---- 分轴内边距：固定高度的横条只能左右留白 ---- */
     lv_obj_t * bar = NULL;
@@ -1929,6 +2062,108 @@ static void test_desktop_wm_view(void)
     CHECK(desk_wm_get(w2) == NULL, "closed window is gone from the model");
     CHECK(lv_obj_has_flag(shell_of(w2), LV_OBJ_FLAG_HIDDEN), "closed shell should be hidden");
 
+    /* ---- 7b. 时间选择器：roller + 按钮矩阵日历 ---- */
+    desk_datetime_init();
+    int32_t pick = desk_wm_spawn(DESK_APP_PICKER);
+    pump(300);
+    lv_obj_t * pick_shell = shell_of(pick);
+    CHECK(pick_shell != NULL, "picker window missing");
+
+    lv_subject_set_int(&desk_pick_year, 2026);
+    lv_subject_set_int(&desk_pick_month, 8);
+    lv_subject_set_int(&desk_pick_day, 1);
+    lv_subject_set_int(&desk_pick_hour, 9);
+    lv_subject_set_int(&desk_pick_min, 30);
+    lv_subject_set_int(&desk_pick_sec, 45);
+    pump(60);
+    CHECK(find_label_with_text(pick_shell, "2026-08-01 09:30:45") != NULL,
+          "preview must show the picked instant, seconds included");
+    CHECK(find_label_with_text(pick_shell, "August 2026") != NULL, "calendar header");
+
+    /* 日历是一个 lv_buttonmatrix，不是 42 个按钮 */
+    lv_obj_t * cal = find_class(pick_shell, &lv_buttonmatrix_class);
+    CHECK(cal != NULL, "calendar button matrix missing");
+    if(cal) {
+        /* 2026-08-01 是周六，所以 1 号前面空 6 格 */
+        int32_t cell = desk_dt_cell_of_day(2026, 8, 1);
+        CHECK_INT(cell, DESK_CAL_HEAD + 6);
+        CHECK_STR(lv_buttonmatrix_get_button_text(cal, (uint32_t)cell), "1");
+        CHECK(lv_buttonmatrix_has_button_ctrl(cal, (uint32_t)cell, LV_BUTTONMATRIX_CTRL_CHECKED),
+              "the picked day must be the checked cell");
+
+        /* 点另一格 -> 状态变 -> 高亮跟着走，全程没有一行同步代码 */
+        int32_t cell20 = desk_dt_cell_of_day(2026, 8, 20);
+        lv_buttonmatrix_set_selected_button(cal, (uint32_t)cell20);
+        lv_obj_send_event(cal, LV_EVENT_VALUE_CHANGED, NULL);
+        pump(60);
+        CHECK_INT(lv_subject_get_int(&desk_pick_day), 20);
+        CHECK(lv_buttonmatrix_has_button_ctrl(cal, (uint32_t)cell20, LV_BUTTONMATRIX_CTRL_CHECKED),
+              "highlight follows the state");
+        CHECK(!lv_buttonmatrix_has_button_ctrl(cal, (uint32_t)cell, LV_BUTTONMATRIX_CTRL_CHECKED),
+              "the old day must stop being checked");
+
+        /* 星期名那一行点不动 */
+        lv_buttonmatrix_set_selected_button(cal, 0);
+        lv_obj_send_event(cal, LV_EVENT_VALUE_CHANGED, NULL);
+        CHECK_INT(lv_subject_get_int(&desk_pick_day), 20);
+    }
+
+    /* 三个 roller：时分秒各一个，双向绑定 */
+    CHECK_INT(count_class(pick_shell, &lv_roller_class), 3);
+
+    /* 日历格子也得能换肤。它一度是用 desk_color() 设的局部样式 —— 建树那一刻的快照，
+     * 换成浅色外观就成了"白底上的浅灰字"，字几乎看不见 */
+    if(cal) {
+        lv_color_t dark_txt = lv_obj_get_style_text_color(cal, LV_PART_ITEMS);
+        lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_LIGHT);
+        pump(60);
+        lv_color_t light_txt = lv_obj_get_style_text_color(cal, LV_PART_ITEMS);
+        CHECK(lv_color_to_u32(dark_txt) != lv_color_to_u32(light_txt),
+              "calendar cells must follow the appearance");
+        CHECK(ui_color_luma(lv_color_to_u32(light_txt) & 0xFFFFFF) <
+              ui_color_luma(desk_color(DESK_COLOR_WINDOW_BG) & 0xFFFFFF),
+              "light appearance needs dark day numbers");
+        lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_DARK);
+        pump(60);
+    }
+
+    /* 换月后日历重画，高亮也跟着换格 —— 9 月 1 日是周二，只空 2 格 */
+    desk_datetime_shift_month(1);
+    pump(60);
+    CHECK(find_label_with_text(pick_shell, "September 2026") != NULL, "header follows the month");
+    if(cal) {
+        int32_t c = desk_dt_cell_of_day(2026, 9, 20);
+        CHECK(lv_buttonmatrix_has_button_ctrl(cal, (uint32_t)c, LV_BUTTONMATRIX_CTRL_CHECKED),
+              "highlight must move to the new month's cell");
+
+        /* 8 月空 6 格、9 月只空 2 格。上个月被藏起来的那几格这个月是有日期的，
+         * 隐藏位必须一起清干净 —— `set_map` 在按钮数不变时不碰 ctrl 数组 */
+        bool stale_hidden = false;
+        for(int32_t day = 1; day <= desk_dt_days_in_month(2026, 9); day++) {
+            uint32_t cc = (uint32_t)desk_dt_cell_of_day(2026, 9, day);
+            if(lv_buttonmatrix_has_button_ctrl(cal, cc, LV_BUTTONMATRIX_CTRL_HIDDEN) ||
+               lv_buttonmatrix_has_button_ctrl(cal, cc, LV_BUTTONMATRIX_CTRL_DISABLED)) {
+                stale_hidden = true;
+            }
+        }
+        CHECK(!stale_hidden, "no day of the new month may stay hidden from the previous one");
+    }
+
+    /* 同一个应用开第二个窗口：两份日历各有各的 map，互不干扰 */
+    int32_t pick2 = desk_wm_spawn(DESK_APP_PICKER);
+    pump(300);
+    lv_obj_t * cal2 = find_class(shell_of(pick2), &lv_buttonmatrix_class);
+    CHECK(cal2 != NULL && cal2 != cal, "the second picker needs its own calendar");
+    if(cal2) {
+        int32_t c = desk_dt_cell_of_day(2026, 9, 20);
+        CHECK(lv_buttonmatrix_has_button_ctrl(cal2, (uint32_t)c, LV_BUTTONMATRIX_CTRL_CHECKED),
+              "both instances read the same state");
+    }
+    desk_wm_close(pick2);
+    desk_wm_close(pick);
+    pump(200);
+    desk_datetime_deinit();
+
     /* ---- 8. Dock 的运行指示点是 WM 的派生状态 ---- */
     CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_WEATHER)), 1);
     CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_MARKETS)), 0);
@@ -2101,6 +2336,7 @@ int main(void)
     test_responsive();
     test_json_csv();
     test_wm_core();
+    test_datetime();
     test_scroll_opt_in();
     test_theme();
     test_desktop_wm_view();

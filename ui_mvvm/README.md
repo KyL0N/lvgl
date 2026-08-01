@@ -181,7 +181,7 @@ ui_mvvm/
 ├── ui_json.h/.c           够用就好的 JSON / CSV 取值器
 ├── demo/                  MVVM 示例 + 自定义控件模板样板
 ├── desktop/               桌面示例：macOS 风格虚拟窗口管理器 + 真实公开 API
-└── test/ui_mvvm_test.c    无显示器自检（398 项断言）
+└── test/ui_mvvm_test.c    无显示器自检（456 项断言）
 ```
 
 ## 六大模块
@@ -566,15 +566,15 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**398 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
+**456 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
 自定义控件模板、窗口管理逻辑（含模拟指针设备的拖拽 commit）、主题换肤和两个完整示例，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 398/398 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 398/398 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 456/456 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 456/456 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -708,7 +708,7 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 ### 控件
 
 `UI_LABEL` `UI_BUTTON` `UI_SLIDER` `UI_BAR` `UI_SWITCH` `UI_CHECKBOX` `UI_ARC`
-`UI_DROPDOWN` `UI_ROLLER` `UI_IMAGE` `UI_SPINNER` `UI_TEXTAREA` `UI_SPACER` `UI_ROW`
+`UI_DROPDOWN` `UI_ROLLER` `UI_BTNMATRIX` `UI_IMAGE` `UI_SPINNER` `UI_TEXTAREA` `UI_SPACER` `UI_ROW`
 （叶子，表达式）；`UI_CARD` `UI_TITLEBAR`（容器，后跟 `{ }`）。
 
 公共属性：`.w .h .x .y .align .grow .pad .gap .radius .border_w .bg .border .text_color

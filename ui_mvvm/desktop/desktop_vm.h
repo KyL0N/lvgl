@@ -22,7 +22,7 @@ extern "C" {
  *      DEFINES
  *********************/
 
-#define DESK_APP_MAX     4
+#define DESK_APP_MAX     5
 #define DESK_TICKER_MAX  4
 
 /**********************
@@ -36,6 +36,7 @@ typedef enum {
     DESK_APP_MARKETS  = 2,
     DESK_APP_SYSTEM   = 3,
     DESK_APP_SETTINGS = 4,
+    DESK_APP_PICKER   = 5,
 } desk_app_t;
 
 /** 弹窗。0 留给"没有弹窗" */

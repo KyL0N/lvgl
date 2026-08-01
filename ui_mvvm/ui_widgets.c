@@ -264,6 +264,47 @@ lv_obj_t * ui_roller_create(lv_obj_t * parent, const UI_RollerProps * p)
 #endif
 }
 
+#if LV_USE_BUTTONMATRIX && LV_USE_OBSERVER
+/** 选中态是状态的函数：状态一变就先清空再点亮那一个 */
+static void btnmatrix_checked_observer_cb(lv_observer_t * observer, lv_subject_t * subject)
+{
+    lv_obj_t * obj = lv_observer_get_target_obj(observer);
+    if(obj == NULL) return;
+
+    lv_buttonmatrix_clear_button_ctrl_all(obj, LV_BUTTONMATRIX_CTRL_CHECKED);
+
+    int32_t sel = lv_subject_get_int(subject);
+    if(sel >= 0) lv_buttonmatrix_set_button_ctrl(obj, (uint32_t)sel, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+#endif
+
+lv_obj_t * ui_buttonmatrix_create(lv_obj_t * parent, const UI_ButtonMatrixProps * p)
+{
+#if LV_USE_BUTTONMATRIX
+    lv_obj_t * obj = lv_buttonmatrix_create(parent);
+    if(obj == NULL) return NULL;
+
+    if(p->map) lv_buttonmatrix_set_map(obj, p->map);
+    if(p->one_checked) lv_buttonmatrix_set_one_checked(obj, true);
+    if(p->on_click) lv_obj_add_event_cb(obj, p->on_click, LV_EVENT_VALUE_CHANGED, p->user_data);
+
+#if LV_USE_OBSERVER
+    /* 订阅要在设完 map 之后：清/设 ctrl 是按下标来的，得先有按钮 */
+    if(p->checked) {
+        lv_subject_add_observer_obj(p->checked, btnmatrix_checked_observer_cb, obj, NULL);
+    }
+#endif
+
+    UI_Common common = UI_COMMON_OF(p);
+    ui_apply_common(obj, &common);
+    return obj;
+#else
+    LV_UNUSED(parent);
+    LV_UNUSED(p);
+    return NULL;
+#endif
+}
+
 lv_obj_t * ui_image_create(lv_obj_t * parent, const UI_ImageProps * p)
 {
 #if LV_USE_IMAGE

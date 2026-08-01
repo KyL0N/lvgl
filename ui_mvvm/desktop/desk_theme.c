@@ -523,6 +523,37 @@ static void rebuild_widget_styles(void)
     lv_style_set_outline_opa(s, LV_OPA_30);
     lv_style_set_outline_width(s, ui_sp(3));
 
+    /* ---- 滚轮选中行 ----
+     * LVGL 默认拿主色把那一行整条填满。macOS 的日期滚轮不是这样：
+     * 它是一条很淡的灰带，文字保持正常颜色 —— 饱和的强调色在这里会喧宾夺主，
+     * 而且三个滚轮并排时会变成三条刺眼的色块 */
+    s = &styles[DESK_STYLE_W_ROLLER_SEL];
+    lv_style_set_bg_color(s, ui_color(desk_color(DESK_COLOR_CONTROL_BG)));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
+    lv_style_set_radius(s, ui_sp(DESK_RADIUS_CONTROL));
+    lv_style_set_border_width(s, 0);
+
+    /* ---- 日历格子 ----
+     * 放在主题里而不是日历自己设局部样式：局部样式是建树那一刻的快照，
+     * 换外观时不会动，浅色外观下就会变成"白底上的浅灰字" */
+    s = &styles[DESK_STYLE_W_CAL_CELL];
+    lv_style_set_bg_opa(s, LV_OPA_TRANSP);
+    lv_style_set_border_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
+    lv_style_set_text_font(s, desk_font(DESK_FONT_CALLOUT));
+
+    s = &styles[DESK_STYLE_W_CAL_CELL_SEL];
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_bg_color(s, ui_color(accent));
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_ON_ACCENT)));
+
+    s = &styles[DESK_STYLE_W_CAL_CELL_PRESSED];
+    lv_style_set_bg_opa(s, LV_OPA_20);
+    lv_style_set_bg_color(s, ui_color(accent));
+
     /* ---- 滚动条：macOS 是细的、圆的、悬浮的，且没有槽 ----
      * 默认主题那条又粗又实的竖条是整套界面里最不像 macOS 的一处 */
     s = &styles[DESK_STYLE_W_SCROLLBAR];
@@ -579,6 +610,13 @@ static void theme_apply_cb(lv_theme_t * th, lv_obj_t * obj)
     if(lv_obj_check_type(obj, &lv_bar_class)) {
         lv_obj_add_style(obj, &styles[DESK_STYLE_W_TRACK], 0);
         lv_obj_add_style(obj, &styles[DESK_STYLE_W_INDICATOR], LV_PART_INDICATOR);
+        return;
+    }
+#endif
+#if LV_USE_ROLLER
+    if(lv_obj_check_type(obj, &lv_roller_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_FIELD], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_ROLLER_SEL], LV_PART_SELECTED);
         return;
     }
 #endif

@@ -21,6 +21,7 @@ UI_FRAGMENT(desk_app_weather);
 UI_FRAGMENT(desk_app_markets);
 UI_FRAGMENT(desk_app_system);
 UI_FRAGMENT(desk_app_settings);
+UI_FRAGMENT(desk_app_picker);
 
 /** 应用的显示名与图标（LVGL 内置符号） */
 const char * desk_app_name(desk_app_t app);

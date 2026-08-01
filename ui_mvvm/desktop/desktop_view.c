@@ -92,6 +92,7 @@ static UI_FRAGMENT(launcher_dialog)
             UI_USE(LauncherTile, .app = DESK_APP_MARKETS);
             UI_USE(LauncherTile, .app = DESK_APP_SYSTEM);
             UI_USE(LauncherTile, .app = DESK_APP_SETTINGS);
+            UI_USE(LauncherTile, .app = DESK_APP_PICKER);
         }
     }
 }

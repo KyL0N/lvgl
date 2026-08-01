@@ -169,13 +169,21 @@ static lv_obj_t * container_create(lv_obj_t * parent, const UI_ContainerProps * 
     lv_obj_t * obj = lv_obj_create(parent);
     if(obj == NULL) return NULL;
 
-    /* 布局容器默认"视觉透明"：没有背景、边框和内边距，只负责排布。
+    /* 布局容器不该自带外观。
      *
-     * 但给了 `.style` 就是另一回事了：那说明这个容器是要有外观的。
-     * 这里必须跳过，因为 ui_make_transparent() 设的是**局部样式**，
-     * 而局部样式的优先级高于 add_style 挂上去的共享样式 —— 不跳过的话，
-     * 共享样式里的底色、圆角、阴影会被这几行原样盖掉，主题就形同虚设。 */
-    if(p->style == NULL) ui_make_transparent(obj);
+     * LVGL 的默认主题会给每个 lv_obj 一套"卡片"样子：圆角、边框、底色、内边距，
+     * 还有默认打开的 SCROLLABLE。纯排布用的容器一个都不需要，
+     * 给了 `.style` 的容器更不需要 —— 它长什么样由那个共享样式说了算。
+     *
+     * 关键是**删样式**而不是设局部样式去盖：局部样式优先级高于 `.style` 挂上的
+     * 共享样式，一盖就把主题整个架空了。之前用 ui_make_transparent() 走的就是
+     * 设局部样式那条路，于是只能对没有 `.style` 的容器用；而跳过它的那些容器
+     * 就把默认主题的圆角、边框和可滚动一起继承了下来 ——
+     * 窗口里那圈多出来的圆角描边和右边那条滚动条，都是这么来的。
+     *
+     * 只删 MAIN，滚动条那一 part 的主题样式要留着。 */
+    lv_obj_remove_style(obj, NULL, LV_PART_MAIN | LV_STATE_ANY);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(obj, p->w ? p->w : LV_PCT(100), p->h ? p->h : LV_SIZE_CONTENT);
 
 #if LV_USE_FLEX
@@ -195,15 +203,6 @@ static lv_obj_t * container_create(lv_obj_t * parent, const UI_ContainerProps * 
         lv_obj_set_scroll_dir(obj, p->scroll_dir ? p->scroll_dir : (use_flex && flow == LV_FLEX_FLOW_COLUMN ?
                                                                    LV_DIR_VER : LV_DIR_ALL));
         lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_AUTO);
-    }
-    else {
-        /* 滚动是要**明确要求**的能力，不是布局容器该自带的。
-         *
-         * LVGL 给每个对象默认加了 LV_OBJ_FLAG_SCROLLABLE，于是任意一个纯排布用的
-         * 行/列容器，只要内容比自己高哪怕 1px，就会在右边画出一条滚动条 ——
-         * 用户看到的多出来的滚动条就是这么来的，而且它同时掩盖了真正的问题：
-         * 内容溢出了。这里把默认值改成"不滚动"，让 `.scrollable` 成为唯一的开关。 */
-        lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     }
 
     UI_Common common = UI_COMMON_OF(p);

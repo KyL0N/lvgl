@@ -24,6 +24,7 @@
 #include "desk_wm.h"
 #include "desk_wm_view.h"
 #include "desk_theme.h"
+#include "desk_datetime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -180,6 +181,7 @@ int main(int argc, char ** argv)
 
     desk_theme_init();
     desktop_vm_init();
+    desk_datetime_init();
     desk_wm_init();
     desktop_create(lv_screen_active());
     desktop_start_timers(0);
@@ -254,6 +256,29 @@ int main(int argc, char ** argv)
     pump(300);
     shoot(disp, 1280, 720, "9-accent-purple");
 
+    /* 时间选择器：roller 做时分秒，按钮矩阵做日历 */
+    lv_subject_set_int(&desk_accent, DESK_ACCENT_BLUE);
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_DARK);
+    desk_wm_close_all();
+    pump(300);
+    int32_t picker = desk_wm_spawn(DESK_APP_PICKER);
+    if(picker >= 0) {
+        lv_area_t f = { 380, 60, 380 + 420 - 1, 60 + 560 - 1 };
+        desk_wm_set_frame(picker, &f);
+    }
+    lv_subject_set_int(&desk_pick_year, 2026);
+    lv_subject_set_int(&desk_pick_month, 8);
+    lv_subject_set_int(&desk_pick_day, 14);
+    lv_subject_set_int(&desk_pick_hour, 9);
+    lv_subject_set_int(&desk_pick_min, 30);
+    lv_subject_set_int(&desk_pick_sec, 45);
+    pump(500);
+    shoot(disp, 1280, 720, "10-datetime-picker");
+
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_LIGHT);
+    pump(300);
+    shoot(disp, 1280, 720, "11-datetime-picker-light");
+
     printf("\nweather state=%d  temp=%d  markets=%d loaded\n",
            (int)lv_subject_get_int(&desk_weather_state),
            (int)lv_subject_get_int(&desk_weather_temp),
@@ -266,6 +291,7 @@ int main(int argc, char ** argv)
     lv_obj_clean(lv_screen_active());
     desk_wm_deinit();
     desktop_vm_deinit();
+    desk_datetime_deinit();
     desk_theme_deinit();
     ui_responsive_deinit();
     ui_async_deinit();

@@ -192,6 +192,8 @@ const char * desktop_vm_app_name(desk_app_t app)
             return "System";
         case DESK_APP_SETTINGS:
             return "Settings";
+        case DESK_APP_PICKER:
+            return "Date & Time";
         default:
             return "";
     }
@@ -208,6 +210,8 @@ const char * desktop_vm_app_icon(desk_app_t app)
             return LV_SYMBOL_SETTINGS;
         case DESK_APP_SETTINGS:
             return LV_SYMBOL_EDIT;
+        case DESK_APP_PICKER:
+            return LV_SYMBOL_BELL;
         default:
             return LV_SYMBOL_DUMMY;
     }

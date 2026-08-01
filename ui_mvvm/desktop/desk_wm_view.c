@@ -204,6 +204,7 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
                 UI_CASE(DESK_APP_MARKETS,  desk_app_markets)
                 UI_CASE(DESK_APP_SYSTEM,   desk_app_system)
                 UI_CASE(DESK_APP_SETTINGS, desk_app_settings)
+                UI_CASE(DESK_APP_PICKER,   desk_app_picker)
             }
         }
     }

@@ -11,6 +11,8 @@
 #include "desk_apps.h"
 #include "desk_wm.h"
 #include "desk_theme.h"
+#include "desk_datetime.h"
+#include "desk_calendar.h"
 
 /**********************
  *  STATIC PROTOTYPES
@@ -20,6 +22,8 @@ static void on_refresh_clicked(lv_event_t * e);
 static void on_close_all_clicked(lv_event_t * e);
 static void on_layout_clicked(lv_event_t * e);
 static void on_accent_clicked(lv_event_t * e);
+static void on_month_clicked(lv_event_t * e);
+static void on_now_clicked(lv_event_t * e);
 
 /**********************
  *   GLOBAL FUNCTIONS
@@ -180,6 +184,48 @@ UI_FRAGMENT(desk_app_settings)
 }
 
 /*--------------------------------
+ * 日期时间选择器
+ *
+ * 整个应用没有一个"当前选的是几号"之类的局部变量：年月日时分秒各是一个状态，
+ * 界面全是它们的函数 —— 预览文字是计算属性，日历高亮由日号算出来，
+ * roller 双向绑定。滚一下秒的 roller，上面那行字自己就变了。
+ *--------------------------------*/
+
+UI_FRAGMENT(desk_app_picker)
+{
+    /* 预览。它是六个状态的计算属性，所以任何一处改动都会立刻反映到这里 */
+    UI_LABEL(.bind = &desk_pick_text, .font = desk_font(DESK_FONT_TITLE),
+             .style = desk_style(DESK_STYLE_LABEL));
+
+    /* 月份切换。翻月时日号会被钳回合法范围（1 月 31 日 -> 2 月 28 日） */
+    UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
+        UI_BUTTON(.text = LV_SYMBOL_LEFT, .w = UI_SP(32), .h = UI_SP(DESK_H_CONTROL),
+                  .pad = UI_ZERO, .on_click = on_month_clicked, .user_data = (void *)(uintptr_t)0);
+        UI_LABEL(.bind = &desk_pick_month_text, .grow = 1, .text_align = LV_TEXT_ALIGN_CENTER,
+                 .style = desk_style(DESK_STYLE_LABEL));
+        UI_BUTTON(.text = LV_SYMBOL_RIGHT, .w = UI_SP(32), .h = UI_SP(DESK_H_CONTROL),
+                  .pad = UI_ZERO, .on_click = on_month_clicked, .user_data = (void *)(uintptr_t)1);
+    }
+
+    /* 日历是按钮矩阵画的：一个控件一整片按钮，比 42 个 lv_button 省得多 */
+    UI_CALENDAR(.w = UI_FILL, .h = UI_SP(168));
+
+    /* 时分秒。三个 roller 各自双向绑一个状态，精确到秒 */
+    UI_LABEL(.text = "Time", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
+    UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .h = UI_SP(96)) {
+        UI_ROLLER(.options = desk_dt_options_24(), .bind = &desk_pick_hour, .grow = 1,
+                  .h = UI_FILL);
+        UI_ROLLER(.options = desk_dt_options_60(), .bind = &desk_pick_min, .grow = 1,
+                  .h = UI_FILL);
+        UI_ROLLER(.options = desk_dt_options_60(), .bind = &desk_pick_sec, .grow = 1,
+                  .h = UI_FILL);
+    }
+
+    UI_BUTTON(.text = "Now", .on_click = on_now_clicked,
+              .style = desk_style(DESK_STYLE_CONTROL_ACCENT));
+}
+
+/*--------------------------------
  * 名字与图标
  *--------------------------------*/
 
@@ -218,4 +264,15 @@ static void on_layout_clicked(lv_event_t * e)
 static void on_accent_clicked(lv_event_t * e)
 {
     lv_subject_set_int(&desk_accent, (int32_t)(uintptr_t)lv_event_get_user_data(e));
+}
+
+static void on_month_clicked(lv_event_t * e)
+{
+    desk_datetime_shift_month(lv_event_get_user_data(e) ? 1 : -1);
+}
+
+static void on_now_clicked(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    desk_datetime_set_now();
 }
