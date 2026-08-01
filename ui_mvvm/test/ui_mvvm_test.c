@@ -13,6 +13,8 @@
 #include "../demo/dashboard.h"
 #include "../demo/dashboard_vm.h"
 #include "../demo/custom_widgets.h"
+#include "../desktop/desktop.h"
+#include "../desktop/desktop_vm.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1112,7 +1114,149 @@ static void test_modal_focus_trap(void)
     lv_indev_delete(kb);
 }
 
-/* ---- 21. 完整示例页面 ---- */
+/* ---- 21. JSON / CSV 取值器 ---- */
+static void test_json_csv(void)
+{
+    printf("test_json_csv\n");
+
+    static const char * weather =
+        "{\"latitude\":31.25,\"timezone\":\"Asia/Shanghai\","
+        "\"current_units\":{\"temperature_2m\":\"C\"},"
+        "\"current\":{\"time\":\"2026-08-01T14:00\",\"temperature_2m\":31.4,"
+        "\"wind_speed_10m\":12.6,\"weather_code\":3}}";
+
+    int32_t v;
+    CHECK(ui_json_get_fixed(weather, "current.temperature_2m", 10, &v), "temp path");
+    CHECK_INT(v, 314);
+    CHECK(ui_json_get_fixed(weather, "current.wind_speed_10m", 10, &v), "wind path");
+    CHECK_INT(v, 126);
+    CHECK(ui_json_get_int(weather, "current.weather_code", &v), "code path");
+    CHECK_INT(v, 3);
+
+    char s[40];
+    CHECK(ui_json_get_string(weather, "timezone", s, sizeof(s)), "timezone path");
+    CHECK_STR(s, "Asia/Shanghai");
+
+    /* 同名键在不同层级下不能串味：current_units 里也有 temperature_2m */
+    CHECK(ui_json_get_string(weather, "current_units.temperature_2m", s, sizeof(s)), "nested key");
+    CHECK_STR(s, "C");
+
+    /* 不存在的路径要老实返回 false，不能崩 */
+    CHECK(!ui_json_get_int(weather, "current.nope", &v), "missing key must fail");
+    CHECK(!ui_json_get_int(weather, "nope.nope", &v), "missing object must fail");
+    CHECK(!ui_json_get_int("", "a.b", &v), "empty input must fail");
+    CHECK(!ui_json_get_int("{\"a\":", "a", &v), "truncated input must fail");
+
+    /* 数组下标 */
+    static const char * arr = "{\"rows\":[{\"c\":1},{\"c\":22},{\"c\":333}]}";
+    CHECK(ui_json_get_int(arr, "rows[1].c", &v), "array index");
+    CHECK_INT(v, 22);
+    CHECK(ui_json_get_int(arr, "rows[2].c", &v), "array index 2");
+    CHECK_INT(v, 333);
+    CHECK(!ui_json_get_int(arr, "rows[9].c", &v), "out of range must fail");
+
+    /* 负数与定点 */
+    static const char * neg = "{\"v\":-0.57}";
+    CHECK(ui_json_get_fixed(neg, "v", 100, &v), "negative fixed");
+    CHECK_INT(v, -57);
+
+    /* CSV：Stooq 的格式 */
+    static const char * csv =
+        "Symbol,Date,Time,Open,High,Low,Close,Volume\n"
+        "AAPL.US,2026-07-31,22:00:04,229.35,232.10,228.90,231.87,41203100\n";
+
+    CHECK(ui_csv_get(csv, 1, 0, s, sizeof(s)), "csv cell");
+    CHECK_STR(s, "AAPL.US");
+    CHECK(ui_csv_get_fixed(csv, 1, 6, 100, &v), "csv close");
+    CHECK_INT(v, 23187);
+    CHECK(ui_csv_get_fixed(csv, 1, 3, 100, &v), "csv open");
+    CHECK_INT(v, 22935);
+    CHECK(!ui_csv_get(csv, 9, 0, s, sizeof(s)), "csv row out of range");
+    CHECK(!ui_csv_get(csv, 1, 20, s, sizeof(s)), "csv col out of range");
+}
+
+/* ---- 22. 桌面：一份 ViewModel 三种外壳 ---- */
+static void test_desktop_shells(void)
+{
+    printf("test_desktop_shells\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_display_t * disp = lv_display_get_default();
+    lv_display_set_resolution(disp, 1280, 720);
+    ui_responsive_init(disp);
+    ui_http_set_fixture_dir(UI_MVVM_FIXTURE_DIR);
+
+    desktop_vm_init();
+    desktop_create(scr);
+
+    /* 打开两个窗口，拉一次数据 */
+    desktop_vm_open(DESK_APP_WEATHER);
+    desktop_vm_open(DESK_APP_MARKETS);
+    CHECK_INT(lv_subject_get_int(&desk_open_count), 2);
+    CHECK_INT(lv_subject_get_int(&desk_focused_app), DESK_APP_MARKETS);
+
+    desktop_vm_refresh_all();
+    pump(900);
+
+    /* 离线 fixture 走完了 HTTP -> 解析 -> 状态 的完整链路 */
+    CHECK_INT(lv_subject_get_int(&desk_weather_state), UI_ASYNC_OK);
+    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);
+    CHECK_STR(lv_subject_get_string(&desk_weather_desc), "Overcast");
+    CHECK_STR(lv_subject_get_string(&desk_weather_city), "Shanghai");
+    CHECK_STR(lv_subject_get_string(&desk_weather_temp_str), "31.4");
+    CHECK_INT(lv_subject_get_int(&desk_market_count), 4);
+    CHECK_STR(desktop_vm_ticker_price(0), "231.87");
+    CHECK_INT(desktop_vm_ticker_change(0), 109);         /* (231.87-229.35)/229.35 */
+
+    /* ---- 换分辨率 = 换外壳。状态必须原封不动 ---- */
+    lv_display_set_resolution(disp, 900, 600);
+    pump(60);
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_MD);
+    CHECK_INT(lv_subject_get_int(&desk_open_count), 2);            /* 窗口还开着 */
+    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);        /* 数据还在 */
+    CHECK_INT(lv_subject_get_int(&desk_market_count), 4);
+
+    lv_display_set_resolution(disp, 360, 640);
+    pump(60);
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_XS);
+    CHECK_INT(lv_subject_get_int(&desk_open_count), 2);
+    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);
+
+    /* 手机壳没有窗口，但"聚焦哪个应用"仍然驱动内容 */
+    desktop_vm_toggle(DESK_APP_SYSTEM);
+    CHECK_INT(lv_subject_get_int(&desk_focused_app), DESK_APP_SYSTEM);
+
+    /* ---- 弹窗在任何一种壳下都是同一套 ---- */
+    lv_subject_set_int(&desk_dialog, DESK_DLG_LAUNCHER);
+    lv_obj_t * host = lv_obj_get_child(lv_layer_top(), 0);
+    CHECK(host && !lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "launcher should open on phone shell");
+
+    /* 从启动器点一个还没打开的应用：打开它，并自动关掉启动器 */
+    CHECK(!desktop_vm_is_open(DESK_APP_SETTINGS), "Settings should be closed here");
+    lv_obj_t * tile = find_button(host, desktop_vm_app_icon(DESK_APP_SETTINGS));
+    CHECK(tile != NULL, "launcher tile not found");
+    if(tile) lv_obj_send_event(tile, LV_EVENT_CLICKED, NULL);
+    CHECK(desktop_vm_is_open(DESK_APP_SETTINGS), "tile click should open the app");
+    CHECK_INT(lv_subject_get_int(&desk_dialog), DESK_DLG_NONE);   /* 启动器自动关闭 */
+
+    /* 回到大屏，一切照旧 */
+    lv_display_set_resolution(disp, 1280, 720);
+    pump(60);
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_LG);
+    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);
+
+    /* 关掉全部窗口 */
+    desktop_vm_close_all();
+    CHECK_INT(lv_subject_get_int(&desk_open_count), 0);
+
+    ui_modal_destroy(NULL);
+    desktop_vm_deinit();
+    ui_responsive_deinit();
+    ui_http_set_fixture_dir(NULL);
+    lv_display_set_resolution(disp, 240, 320);
+}
+
+/* ---- 23. 完整示例页面 ---- */
 static void test_dashboard_demo(void)
 {
     printf("test_dashboard_demo\n");
@@ -1200,6 +1344,8 @@ int main(void)
     test_when_props();
     test_computed_int2();
     test_responsive();
+    test_json_csv();
+    test_desktop_shells();
     test_modal();
     test_modal_focus_trap();
     test_dashboard_demo();

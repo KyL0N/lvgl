@@ -1,0 +1,2 @@
+Symbol,Date,Time,Open,High,Low,Close,Volume
+NVDA.US,2026-07-31,22:00:03,118.44,124.02,118.10,123.55,302118900

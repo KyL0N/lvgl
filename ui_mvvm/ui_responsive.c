@@ -46,9 +46,13 @@ lv_subject_t ui_screen_is_narrow;
 static lv_display_t * tracked_disp;
 static bool initialized;
 
-static int32_t bp_sm = 480;
-static int32_t bp_md = 768;
-static int32_t bp_lg = 1024;
+#define UI_BP_SM_DEFAULT 480
+#define UI_BP_MD_DEFAULT 768
+#define UI_BP_LG_DEFAULT 1024
+
+static int32_t bp_sm = UI_BP_SM_DEFAULT;
+static int32_t bp_md = UI_BP_MD_DEFAULT;
+static int32_t bp_lg = UI_BP_LG_DEFAULT;
 
 static int32_t design_w;             /**< 0 = 不做等比缩放 */
 static int32_t scale_permille = 1000;
@@ -98,10 +102,14 @@ void ui_responsive_deinit(void)
     lv_subject_deinit(&ui_screen_is_wide);
     lv_subject_deinit(&ui_screen_is_narrow);
 
-    initialized  = false;
-    scale_manual = false;
-    design_w     = 0;
+    /* 全部恢复出厂设置：断点也要还原，否则 deinit 之后再 init 会继承上一次的配置 */
+    initialized    = false;
+    scale_manual   = false;
+    design_w       = 0;
     scale_permille = 1000;
+    bp_sm = UI_BP_SM_DEFAULT;
+    bp_md = UI_BP_MD_DEFAULT;
+    bp_lg = UI_BP_LG_DEFAULT;
 }
 
 void ui_responsive_set_breakpoints(int32_t sm, int32_t md, int32_t lg)

@@ -1,0 +1,2 @@
+Symbol,Date,Time,Open,High,Low,Close,Volume
+AAPL.US,2026-07-31,22:00:04,229.35,232.10,228.90,231.87,41203100

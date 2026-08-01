@@ -177,8 +177,11 @@ ui_mvvm/
 ├── ui_modal.h/.c          ⑤ 模态弹窗（顶层挂载 + 输入拦截 + 焦点接管）
 ├── ui_linux_async.h/.c    ⑥ 多线程异步支持
 ├── ui_mvvm.h              总入口
-├── demo/                  完整 MVVM 示例 + 自定义控件模板样板
-└── test/ui_mvvm_test.c    无显示器自检（161 项断言）
+├── ui_http.h/.c           后台 HTTP GET（fork+execvp curl，可换后端/离线 fixture）
+├── ui_json.h/.c           够用就好的 JSON / CSV 取值器
+├── demo/                  MVVM 示例 + 自定义控件模板样板
+├── desktop/               桌面示例：一份 ViewModel 三种外壳 + 真实公开 API
+└── test/ui_mvvm_test.c    无显示器自检（216 项断言）
 ```
 
 ## 六大模块
@@ -563,14 +566,14 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**161 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步全链路、自定义控件模板和示例页面，
+**216 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、自定义控件模板和两个完整示例，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 161/161 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 161/161 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 216/216 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 216/216 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -649,6 +652,19 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 | `UI_IF` / `UI_FOR` 占用挂载点的 `user_data` | 与使用者的 `.init` 互相覆盖 | 描述符改挂在删除事件上，`user_data` 完全留给使用者 |
 | `ui_computed_init()` 逐个订阅源状态 | 初始化时计算函数被调用 N 次 | 订阅期间屏蔽回调，结束后统一算一次 |
 | `UI__NARG` 只有 8 个槽位 | 源超过 8 个时把指针值当成个数 | 扩到 16 槽，超限时由运行时截断并告警 |
+
+## 桌面示例：把收益放大到肉眼可见
+
+`desktop/` 是一个完整的桌面工程：**同一份 ViewModel，三种外壳**。
+屏幕一变，换的不是尺寸而是整个交互范式 —— macOS（浮动窗口 + Dock）、
+Windows（平铺窗口 + 任务栏）、手机（全屏单应用 + 标签栏）。
+数据来自两个免费公开接口（Open-Meteo 天气 JSON、Stooq 行情 CSV）。
+
+```bash
+./build/ui_mvvm/ui_desktop_shot out ui_mvvm/desktop/fixtures   # 离线，导出四张截图
+```
+
+详见 [desktop/README.md](desktop/README.md)。
 
 ## 落地路线
 

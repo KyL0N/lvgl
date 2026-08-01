@@ -33,6 +33,8 @@ add_library(ui_mvvm STATIC
   ${UI_MVVM_DIR}/ui_reactive.c
   ${UI_MVVM_DIR}/ui_responsive.c
   ${UI_MVVM_DIR}/ui_modal.c
+  ${UI_MVVM_DIR}/ui_http.c
+  ${UI_MVVM_DIR}/ui_json.c
   ${UI_MVVM_DIR}/ui_linux_async.c)
 
 target_include_directories(ui_mvvm PUBLIC ${UI_MVVM_DIR})
@@ -52,10 +54,27 @@ add_library(ui_mvvm_demo STATIC
 target_link_libraries(ui_mvvm_demo PUBLIC ui_mvvm)
 target_compile_options(ui_mvvm_demo PRIVATE -Wall -Wextra)
 
+# ---------------------------------------------------------------- 桌面示例
+add_library(ui_desktop STATIC
+  ${UI_MVVM_DIR}/desktop/desktop_vm.c
+  ${UI_MVVM_DIR}/desktop/desktop_view.c
+  ${UI_MVVM_DIR}/desktop/desktop_theme.c
+  ${UI_MVVM_DIR}/desktop/desktop_timers.c)
+
+target_link_libraries(ui_desktop PUBLIC ui_mvvm)
+target_compile_options(ui_desktop PRIVATE -Wall -Wextra)
+
+# 无显示器截图工具：把三种外壳各渲染一张 BMP
+add_executable(ui_desktop_shot ${UI_MVVM_DIR}/desktop/main_shot.c)
+target_link_libraries(ui_desktop_shot PRIVATE ui_desktop)
+target_compile_options(ui_desktop_shot PRIVATE -Wall -Wextra)
+
 # ---------------------------------------------------------------- 自检
 if(UI_MVVM_BUILD_TESTS)
   add_executable(ui_mvvm_test ${UI_MVVM_DIR}/test/ui_mvvm_test.c)
-  target_link_libraries(ui_mvvm_test PRIVATE ui_mvvm_demo)
+  target_link_libraries(ui_mvvm_test PRIVATE ui_mvvm_demo ui_desktop)
+  target_compile_definitions(ui_mvvm_test PRIVATE
+    UI_MVVM_FIXTURE_DIR="${UI_MVVM_DIR}/desktop/fixtures")
   target_compile_options(ui_mvvm_test PRIVATE -Wall -Wextra)
 
   enable_testing()

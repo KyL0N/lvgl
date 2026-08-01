@@ -22,5 +22,7 @@
 #include "ui_responsive.h"
 #include "ui_modal.h"
 #include "ui_linux_async.h"
+#include "ui_http.h"
+#include "ui_json.h"
 
 #endif /*UI_MVVM_H*/

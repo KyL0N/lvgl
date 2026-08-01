@@ -1,0 +1,2 @@
+Symbol,Date,Time,Open,High,Low,Close,Volume
+MSFT.US,2026-07-31,22:00:05,451.20,455.80,449.75,448.62,18820400
