@@ -43,7 +43,6 @@ typedef struct {
 
 static void weather_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
 static void market_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
-static void compute_open_count(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud);
 static void compute_weather_summary(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud);
 static void compute_temp_str(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud);
 static const char * weather_code_text(int32_t code);
@@ -52,8 +51,6 @@ static const char * weather_code_text(int32_t code);
  *  GLOBAL VARIABLES
  **********************/
 
-UI_SUBJECT_INT(desk_focused_app);
-UI_SUBJECT_INT(desk_open_count);
 UI_SUBJECT_INT(desk_dialog);
 
 UI_SUBJECT_INT(desk_weather_state);
@@ -93,10 +90,6 @@ static lv_subject_t ticker_raw[DESK_TICKER_MAX];
 static char         ticker_buf[DESK_TICKER_MAX][512];
 static char         ticker_prev[DESK_TICKER_MAX][512];
 
-static lv_subject_t app_open[DESK_APP_MAX + 1];
-static lv_subject_t app_focused[DESK_APP_MAX + 1];
-
-static ui_computed_t open_count_computed;
 static ui_computed_t weather_summary_computed;
 static ui_computed_t weather_temp_computed;
 
@@ -109,12 +102,6 @@ static lv_observer_t * ticker_obs[DESK_TICKER_MAX];
 
 void desktop_vm_init(void)
 {
-    UI_SUBJECT_INT_INIT(desk_focused_app, DESK_APP_NONE);
-    for(int32_t a = 0; a <= DESK_APP_MAX; a++) {
-        lv_subject_init_int(&app_open[a], 0);
-        lv_subject_init_int(&app_focused[a], 0);
-    }
-    UI_SUBJECT_INT_INIT(desk_open_count, 0);
     UI_SUBJECT_INT_INIT(desk_dialog, DESK_DLG_NONE);
 
     UI_SUBJECT_INT_INIT(desk_weather_state, UI_ASYNC_IDLE);
@@ -145,9 +132,6 @@ void desktop_vm_init(void)
         tickers[i].change = 0;
     }
 
-    /* 计算属性：窗口数由四个布尔状态派生，界面不用自己数 */
-    UI_COMPUTED(&open_count_computed, &desk_open_count, compute_open_count,
-                &app_open[1], &app_open[2], &app_open[3], &app_open[4]);
     /* 温度是 x10 的定点数，LVGL 的 fmt 插不进小数点，所以派生一个字符串出来 */
     UI_COMPUTED(&weather_temp_computed, &desk_weather_temp_str, compute_temp_str, &desk_weather_temp);
     /* 天气摘要由温度和描述派生 */
@@ -164,7 +148,6 @@ void desktop_vm_init(void)
 
 void desktop_vm_deinit(void)
 {
-    ui_computed_deinit(&open_count_computed);
     ui_computed_deinit(&weather_summary_computed);
     ui_computed_deinit(&weather_temp_computed);
 
@@ -180,12 +163,6 @@ void desktop_vm_deinit(void)
         lv_subject_deinit(&ticker_raw[i]);
     }
 
-    lv_subject_deinit(&desk_focused_app);
-    for(int32_t a = 0; a <= DESK_APP_MAX; a++) {
-        lv_subject_deinit(&app_open[a]);
-        lv_subject_deinit(&app_focused[a]);
-    }
-    lv_subject_deinit(&desk_open_count);
     lv_subject_deinit(&desk_dialog);
     lv_subject_deinit(&desk_weather_state);
     lv_subject_deinit(&desk_weather_temp);
@@ -209,81 +186,6 @@ void desktop_vm_deinit(void)
 /*--------------------------------
  * 窗口管理：整个窗口系统的状态就是一个位掩码
  *--------------------------------*/
-
-lv_subject_t * desktop_vm_open_subject(desk_app_t app)
-{
-    return (app >= 1 && app <= DESK_APP_MAX) ? &app_open[app] : NULL;
-}
-
-lv_subject_t * desktop_vm_focus_subject(desk_app_t app)
-{
-    return (app >= 1 && app <= DESK_APP_MAX) ? &app_focused[app] : NULL;
-}
-
-bool desktop_vm_is_open(desk_app_t app)
-{
-    if(app < 1 || app > DESK_APP_MAX) return false;
-    return lv_subject_get_int(&app_open[app]) != 0;
-}
-
-/** 把"谁是焦点"同步到每个应用的布尔状态，任务栏高亮直接绑它 */
-static void set_focus(desk_app_t app)
-{
-    lv_subject_set_int(&desk_focused_app, app);
-    for(int32_t a = 1; a <= DESK_APP_MAX; a++) {
-        lv_subject_set_int(&app_focused[a], a == (int32_t)app ? 1 : 0);
-    }
-}
-
-void desktop_vm_open(desk_app_t app)
-{
-    if(app < 1 || app > DESK_APP_MAX) return;
-    lv_subject_set_int(&app_open[app], 1);
-    set_focus(app);
-    ui_modal_close(&desk_dialog);              /* 从启动器打开时顺手关掉它 */
-}
-
-void desktop_vm_close(desk_app_t app)
-{
-    if(app < 1 || app > DESK_APP_MAX) return;
-
-    lv_subject_set_int(&app_open[app], 0);
-
-    if(lv_subject_get_int(&desk_focused_app) == (int32_t)app) {
-        set_focus(desktop_vm_open_at(0));    /* 焦点让给还开着的第一个窗口 */
-    }
-}
-
-void desktop_vm_toggle(desk_app_t app)
-{
-    if(desktop_vm_is_open(app)) {
-        /* 已打开但没聚焦 -> 先聚焦；已聚焦 -> 关掉 */
-        if(lv_subject_get_int(&desk_focused_app) != (int32_t)app) set_focus(app);
-        else desktop_vm_close(app);
-    }
-    else {
-        desktop_vm_open(app);
-    }
-}
-
-void desktop_vm_close_all(void)
-{
-    for(int32_t a = 1; a <= DESK_APP_MAX; a++) lv_subject_set_int(&app_open[a], 0);
-    set_focus(DESK_APP_NONE);
-    ui_modal_close(&desk_dialog);
-}
-
-desk_app_t desktop_vm_open_at(uint32_t index)
-{
-    uint32_t seen = 0;
-    for(int32_t app = 1; app <= DESK_APP_MAX; app++) {
-        if(lv_subject_get_int(&app_open[app])) {
-            if(seen == index) return (desk_app_t)app;
-            seen++;
-        }
-    }
-    return DESK_APP_NONE;
-}
 
 const char * desktop_vm_app_name(desk_app_t app)
 {
@@ -440,17 +342,6 @@ static void market_observer_cb(lv_observer_t * observer, lv_subject_t * subject)
     }
     lv_subject_set_int(&desk_market_count, (int32_t)loaded);
     if(loaded > 0) lv_subject_set_int(&desk_market_state, UI_ASYNC_OK);
-}
-
-static void compute_open_count(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud)
-{
-    LV_UNUSED(ud);
-
-    int32_t n = 0;
-    for(uint32_t i = 0; i < cnt; i++) {
-        if(ui_src_int(src, i)) n++;
-    }
-    lv_subject_set_int(out, n);
 }
 
 static void compute_temp_str(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud)

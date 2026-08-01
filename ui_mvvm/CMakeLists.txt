@@ -57,6 +57,9 @@ target_compile_options(ui_mvvm_demo PRIVATE -Wall -Wextra)
 # ---------------------------------------------------------------- 桌面示例
 add_library(ui_desktop STATIC
   ${UI_MVVM_DIR}/desktop/desk_wm.c
+  ${UI_MVVM_DIR}/desktop/desk_wm_view.c
+  ${UI_MVVM_DIR}/desktop/desk_chrome.c
+  ${UI_MVVM_DIR}/desktop/desk_apps.c
   ${UI_MVVM_DIR}/desktop/desktop_vm.c
   ${UI_MVVM_DIR}/desktop/desktop_view.c
   ${UI_MVVM_DIR}/desktop/desktop_theme.c

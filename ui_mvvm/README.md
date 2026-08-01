@@ -180,8 +180,8 @@ ui_mvvm/
 ├── ui_http.h/.c           后台 HTTP GET（fork+execvp curl，可换后端/离线 fixture）
 ├── ui_json.h/.c           够用就好的 JSON / CSV 取值器
 ├── demo/                  MVVM 示例 + 自定义控件模板样板
-├── desktop/               桌面示例：一份 ViewModel 三种外壳 + 真实公开 API
-└── test/ui_mvvm_test.c    无显示器自检（216 项断言）
+├── desktop/               桌面示例：macOS 风格虚拟窗口管理器 + 真实公开 API
+└── test/ui_mvvm_test.c    无显示器自检（362 项断言）
 ```
 
 ## 六大模块
@@ -566,14 +566,15 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**216 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、自定义控件模板和两个完整示例，
+**362 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
+自定义控件模板、窗口管理逻辑（含模拟指针设备的拖拽 commit）和两个完整示例，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 216/216 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 216/216 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 362/362 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 362/362 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -655,13 +656,23 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 
 ## 桌面示例：把收益放大到肉眼可见
 
-`desktop/` 是一个完整的桌面工程：**同一份 ViewModel，三种外壳**。
-屏幕一变，换的不是尺寸而是整个交互范式 —— macOS（浮动窗口 + Dock）、
-Windows（平铺窗口 + 任务栏）、手机（全屏单应用 + 标签栏）。
+`desktop/` 是一个 macOS 风格的**虚拟窗口管理器**：多实例窗口池、标题栏拖拽、
+八向缩放、层级置顶、焦点管理、最小化/最大化/还原、边缘贴合分屏、三种排布模式。
 数据来自两个免费公开接口（Open-Meteo 天气 JSON、Stooq 行情 CSV）。
 
+它想说明的是**响应式该用在哪、不该用在哪**：
+
+| | 例子 | 走哪条路 |
+|---|---|---|
+| **离散** | 开/关、最小化、最大化、贴边、焦点、层级 | `lv_subject_t` → 声明式绑定 |
+| **连续** | 拖拽/缩放过程中的逐帧坐标 | 直接改控件，**不经过 subject** |
+
+衔接点只有一处：松手时 commit 一次几何。此刻两边本来就一致，所以不会跳变，
+而拖拽期间也不会有 60 次观察者链调用和 60 次布局重算。把这两类状态混为一谈，
+是这类系统写崩的主因。
+
 ```bash
-./build/ui_mvvm/ui_desktop_shot out ui_mvvm/desktop/fixtures   # 离线，导出四张截图
+./build/ui_mvvm/ui_desktop_shot out ui_mvvm/desktop/fixtures   # 离线，导出七张截图
 ```
 
 详见 [desktop/README.md](desktop/README.md)。

@@ -39,6 +39,7 @@ static int32_t  nth_visible_from_top(uint32_t n);
 static uint32_t visible_count(void);
 static void     place(int32_t id, const lv_area_t * a, desk_win_state_t state);
 static void     arrange_current(void);
+static void     refresh_running(void);
 static void     bump_geom(void);
 
 /**********************
@@ -73,6 +74,9 @@ static lv_subject_t title_subj[DESK_WIN_MAX];
 static char         title_buf[DESK_WIN_MAX][TITLE_MAX];
 static char         title_prev[DESK_WIN_MAX][TITLE_MAX];
 
+/** 每个应用"有没有窗口开着"。0 号槽给 DESK_APP_NONE 占位，不会被用到 */
+static lv_subject_t running_subj[DESK_APP_MAX + 1];
+
 /** 下一个新窗口叠第几层 */
 static uint32_t cascade_n;
 
@@ -103,6 +107,7 @@ void desk_wm_init(void)
         title_prev[i][0] = '\0';
         lv_subject_init_string(&title_subj[i], title_buf[i], title_prev[i], TITLE_MAX, "");
     }
+    for(int32_t i = 0; i <= DESK_APP_MAX; i++) lv_subject_init_int(&running_subj[i], 0);
 
     /* 默认工作区是整个屏幕。真正的工作区（挖掉菜单栏和 Dock）由 view 在建树时给出 */
     lv_display_t * disp = lv_display_get_default();
@@ -134,6 +139,7 @@ void desk_wm_deinit(void)
         lv_subject_deinit(&app_subj[i]);
         lv_subject_deinit(&title_subj[i]);
     }
+    for(int32_t i = 0; i <= DESK_APP_MAX; i++) lv_subject_deinit(&running_subj[i]);
 
     lv_subject_deinit(&desk_wm_focused);
     lv_subject_deinit(&desk_wm_count);
@@ -172,6 +178,22 @@ lv_subject_t * desk_wm_app_subject(int32_t id)
 lv_subject_t * desk_wm_title_subject(int32_t id)
 {
     return id_valid(id) ? &title_subj[id] : NULL;
+}
+
+lv_subject_t * desk_wm_app_running_subject(desk_app_t app)
+{
+    if(!initialized || (int32_t)app < 0 || (int32_t)app > DESK_APP_MAX) return NULL;
+    return &running_subj[app];
+}
+
+int32_t desk_wm_top_of_app(desk_app_t app)
+{
+    if(!initialized) return -1;
+    for(uint32_t i = z_n; i > 0; i--) {
+        int32_t id = z_stack[i - 1];
+        if(wins[id].used && wins[id].app == app) return id;
+    }
+    return -1;
 }
 
 /*--------------------------------
@@ -252,6 +274,7 @@ int32_t desk_wm_spawn(desk_app_t app)
 
     z_push_top(id);
     lv_subject_set_int(&desk_wm_count, lv_subject_get_int(&desk_wm_count) + 1);
+    refresh_running();
 
     /* 屏幕太窄就没有"浮动窗口"这回事了，直接铺满 */
     if(wa_w < DESK_NARROW_W) {
@@ -280,6 +303,7 @@ void desk_wm_close(int32_t id)
     lv_subject_set_int(&app_subj[id], DESK_APP_NONE);
     lv_subject_copy_string(&title_subj[id], "");
     lv_subject_set_int(&desk_wm_count, lv_subject_get_int(&desk_wm_count) - 1);
+    refresh_running();
 
     if(was_focused) refocus_top();
     arrange_current();
@@ -755,6 +779,20 @@ static void arrange_current(void)
         }
 
         place(id, &a, st);
+    }
+}
+
+static void refresh_running(void)
+{
+    for(int32_t app = 1; app <= DESK_APP_MAX; app++) {
+        int32_t any = 0;
+        for(int32_t i = 0; i < DESK_WIN_MAX; i++) {
+            if(wins[i].used && (int32_t)wins[i].app == app) {
+                any = 1;
+                break;
+            }
+        }
+        lv_subject_set_int(&running_subj[app], any);
     }
 }
 

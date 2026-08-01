@@ -86,6 +86,23 @@ typedef uint32_t ui_color_t;
 #define UI_WHITE            UI_RGB(0xFFFFFF)
 #define UI_BLACK            UI_RGB(0x000000)
 
+/** 拆出 LVGL 要的颜色与不透明度。逃生舱（`.init` 回调、自定义控件）里会用到 */
+static inline lv_color_t ui_color(ui_color_t c)
+{
+    return lv_color_hex((uint32_t)c & 0x00FFFFFFu);
+}
+
+static inline lv_opa_t ui_color_opa(ui_color_t c)
+{
+    return (lv_opa_t)((uint32_t)c >> 24);
+}
+
+/** 该颜色属性有没有被显式设置过 */
+static inline bool ui_color_is_set(ui_color_t c)
+{
+    return ui_color_opa(c) != 0;
+}
+
 /**********************
  *      TYPEDEFS
  **********************/

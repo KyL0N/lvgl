@@ -22,10 +22,8 @@ extern "C" {
 
 #define DESK_C_WALLPAPER   UI_RGB(0x11131A)
 #define DESK_C_MENUBAR     UI_ARGB(0xE0, 0x0A0C12)
-#define DESK_C_TASKBAR     UI_ARGB(0xF0, 0x14161F)
 #define DESK_C_DOCK        UI_ARGB(0xC0, 0x1A1D27)
 #define DESK_C_DOCK_ICON   UI_RGB(0x2A2F3D)
-#define DESK_C_TASKBTN     UI_RGB(0x232734)
 #define DESK_C_WINDOW      UI_RGB(0x1B1E28)
 #define DESK_C_TITLEBAR    UI_RGB(0x252A36)
 #define DESK_C_BORDER      UI_RGB(0x333949)
@@ -33,9 +31,36 @@ extern "C" {
 #define DESK_C_MUTED       UI_RGB(0x8B93A7)
 #define DESK_C_ACCENT      UI_RGB(0x5B9DF9)
 #define DESK_C_WARN        UI_RGB(0xE0873F)
-#define DESK_C_CLOSE       UI_RGB(0x8A3B44)
 #define DESK_C_UP          UI_RGB(0x4ED08A)
 #define DESK_C_DOWN        UI_RGB(0xE86A6A)
+
+/*--------------------------------
+ * macOS 窗口 token
+ *
+ * 真毛玻璃做不到：软件渲染器没有模糊（只有默认关闭的 nanovg 有）。
+ * vibrancy 用"半透明的壳 + 有渐变的壁纸"近似 —— 半透明让背后的颜色透上来，
+ * 渐变壁纸保证透上来的颜色随位置变化，这两点合起来就是模糊在观感上的主要贡献。
+ *--------------------------------*/
+
+/** 壁纸渐变：上深下浅，让窗口的半透明有东西可透 */
+#define DESK_C_WALL_TOP    UI_RGB(0x0B1024)
+#define DESK_C_WALL_BOT    UI_RGB(0x2A2350)
+
+/** 交通灯。失焦时三个全变灰，这是 macOS 最好认的一个细节 */
+#define DESK_C_LIGHT_CLOSE UI_RGB(0xFF5F57)
+#define DESK_C_LIGHT_MIN   UI_RGB(0xFEBC2E)
+#define DESK_C_LIGHT_ZOOM  UI_RGB(0x28C840)
+#define DESK_C_LIGHT_OFF   UI_RGB(0x4C5162)
+#define DESK_C_LIGHT_GLYPH UI_ARGB(0xB0, 0x2A1A00)
+
+/** 标题栏：聚焦时不透明、字亮；失焦时半透明、字灰 */
+#define DESK_C_TITLEBAR_ON  UI_RGB(0x32384A)
+#define DESK_C_TITLEBAR_OFF UI_ARGB(0xC0, 0x21252F)
+#define DESK_C_WINDOW_BODY  UI_ARGB(0xF2, 0x1B1E28)
+
+/** 贴边预览的高亮矩形 */
+#define DESK_C_SNAP_FILL   UI_ARGB(0x38, 0x5B9DF9)
+#define DESK_C_SNAP_EDGE   UI_RGB(0x5B9DF9)
 
 /*--------------------------------
  * 字体 token：按屏幕档位选，UI_SP() 缩放不了字体，只能这样补

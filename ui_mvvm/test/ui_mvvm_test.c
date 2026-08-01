@@ -16,6 +16,9 @@
 #include "../desktop/desktop.h"
 #include "../desktop/desktop_vm.h"
 #include "../desktop/desk_wm.h"
+#include "../desktop/desk_wm_view.h"
+#include "../desktop/desk_chrome.h"
+#include "../desktop/desk_apps.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,6 +122,117 @@ static const char * nth_label_text(lv_obj_t * root, uint32_t n)
     uint32_t skip = n;
     lv_obj_t * label = find_label(root, &skip);
     return label ? lv_label_get_text(label) : NULL;
+}
+
+/** 递归找一个文本完全匹配的 label */
+static lv_obj_t * find_label_with_text(lv_obj_t * parent, const char * text)
+{
+    if(parent == NULL) return NULL;
+
+    uint32_t cnt = lv_obj_get_child_count(parent);
+    for(uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t * child = lv_obj_get_child(parent, (int32_t)i);
+        if(lv_obj_check_type(child, &lv_label_class) &&
+           strcmp(lv_label_get_text(child), text) == 0) {
+            return child;
+        }
+        lv_obj_t * found = find_label_with_text(child, text);
+        if(found) return found;
+    }
+    return NULL;
+}
+
+/*--------------------------------
+ * 模拟鼠标
+ *
+ * 拖拽这条路必须走真的 indev：`lv_indev_get_vect()` 拿的是 LVGL 自己算出来的位移，
+ * 直接发事件是绕不过去的。所以这里挂一个由全局变量驱动的指针设备，
+ * 让按下/移动/抬起完整走一遍 LVGL 的输入流程。
+ *--------------------------------*/
+
+static int32_t   sim_x, sim_y;
+static bool      sim_pressed;
+static lv_indev_t * sim_indev;
+
+static void sim_read_cb(lv_indev_t * indev, lv_indev_data_t * data)
+{
+    LV_UNUSED(indev);
+    data->point.x = sim_x;
+    data->point.y = sim_y;
+    data->state = sim_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+/** indev 定时器周期是 30ms，泵 50ms 保证它至少被读一次 */
+static void sim_settle(void)
+{
+    pump(50);
+}
+
+static void mouse_move(int32_t x, int32_t y)
+{
+    sim_x = x;
+    sim_y = y;
+    sim_settle();
+}
+
+static void mouse_down(void)
+{
+    sim_pressed = true;
+    sim_settle();
+}
+
+static void mouse_up(void)
+{
+    sim_pressed = false;
+    sim_settle();
+}
+
+/*--------------------------------
+ * 窗口壳查找
+ *--------------------------------*/
+
+static lv_obj_t * shell_of(int32_t id)
+{
+    return desk_wm_view_shell(id);
+}
+
+/** 控件几何必须和模型逐字段相等 —— "不跳变"这条性质就是这么定义的 */
+static void check_shell_matches_model(int32_t id, const char * what)
+{
+    const desk_win_t * w = desk_wm_get(id);
+    lv_obj_t * shell = shell_of(id);
+    if(w == NULL || shell == NULL) {
+        CHECK(false, "%s: window or shell missing", what);
+        return;
+    }
+
+    lv_obj_update_layout(shell);
+    lv_area_t a;
+    lv_obj_get_coords(shell, &a);
+    CHECK(a.x1 == w->frame.x1 && a.y1 == w->frame.y1 &&
+          a.x2 == w->frame.x2 && a.y2 == w->frame.y2,
+          "%s: widget (%d,%d..%d,%d) != model (%d,%d..%d,%d)", what,
+          (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2,
+          (int)w->frame.x1, (int)w->frame.y1, (int)w->frame.x2, (int)w->frame.y2);
+}
+
+/** 点第 n 个交通灯：0 关闭、1 最小化、2 最大化 */
+static void click_light(int32_t id, uint32_t n)
+{
+    lv_obj_t * shell = shell_of(id);
+    if(shell == NULL) {
+        CHECK(false, "no shell for window %d", (int)id);
+        return;
+    }
+    /* 壳 -> 标题栏 -> 交通灯组 -> 第 n 个灯 */
+    lv_obj_t * titlebar = lv_obj_get_child(shell, 0);
+    lv_obj_t * lights   = titlebar ? lv_obj_get_child(titlebar, 0) : NULL;
+    lv_obj_t * dot      = lights ? lv_obj_get_child(lights, (int32_t)n) : NULL;
+    if(dot == NULL) {
+        CHECK(false, "traffic light %u not found", n);
+        return;
+    }
+    lv_obj_send_event(dot, LV_EVENT_CLICKED, NULL);
 }
 
 /** 按标题找按钮，用来在没有句柄的前提下模拟点击 */
@@ -1176,7 +1290,7 @@ static void test_json_csv(void)
     CHECK(!ui_csv_get(csv, 1, 20, s, sizeof(s)), "csv col out of range");
 }
 
-/* ---- 22. 桌面：一份 ViewModel 三种外壳 ---- */
+/* ---- 22. 桌面：窗口管理器的界面层 ---- */
 /* ---- 22b. 窗口管理器核心逻辑（纯逻辑，不建任何界面） ---- */
 static void test_wm_core(void)
 {
@@ -1431,9 +1545,9 @@ static void test_wm_core(void)
     desk_wm_deinit();
 }
 
-static void test_desktop_shells(void)
+static void test_desktop_wm_view(void)
 {
-    printf("test_desktop_shells\n");
+    printf("test_desktop_wm_view\n");
     lv_obj_t * scr = fresh_screen();
 
     lv_display_t * disp = lv_display_get_default();
@@ -1442,74 +1556,194 @@ static void test_desktop_shells(void)
     ui_http_set_fixture_dir(UI_MVVM_FIXTURE_DIR);
 
     desktop_vm_init();
+    desk_wm_init();
     desktop_create(scr);
+    pump(60);
 
-    /* 打开两个窗口，拉一次数据 */
-    desktop_vm_open(DESK_APP_WEATHER);
-    desktop_vm_open(DESK_APP_MARKETS);
-    CHECK_INT(lv_subject_get_int(&desk_open_count), 2);
-    CHECK_INT(lv_subject_get_int(&desk_focused_app), DESK_APP_MARKETS);
+    /* ---- 1. 工作区是屏幕挖掉菜单栏和 Dock，由观察者自动算出来 ---- */
+    lv_area_t wa;
+    desk_wm_get_workarea(&wa);
+    CHECK_INT(wa.y1, DESK_MENUBAR_H);
+    CHECK(wa.y2 < 720 - DESK_DOCK_H, "workarea must clear the dock");
+    CHECK_INT(wa.x2, 1279);
 
+    /* ---- 2. spawn 一个窗口：壳显示出来，标题和内容都对 ---- */
+    int32_t w1 = desk_wm_spawn(DESK_APP_WEATHER);
+    pump(260);                                   /* 等出现动画跑完 */
+    CHECK(w1 >= 0, "spawn should succeed");
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 1);
+
+    lv_obj_t * shell1 = shell_of(w1);
+    CHECK(shell1 != NULL, "window shell not found");
+    CHECK(shell1 && !lv_obj_has_flag(shell1, LV_OBJ_FLAG_HIDDEN), "shell should be visible");
+    CHECK(find_label_with_text(shell1, "Weather") != NULL, "title should read Weather");
+    CHECK(find_label_with_text(shell1, "Open-Meteo") != NULL, "weather content should be mounted");
+    CHECK(find_label_with_text(shell1, "Stooq") == NULL, "markets content must not be mounted");
+
+    /* 控件几何 == 模型几何 */
+    check_shell_matches_model(w1, "after spawn");
+
+    /* ---- 3. 同一应用开第二个窗口：两棵独立子树，几何互不影响 ---- */
+    int32_t w2 = desk_wm_spawn(DESK_APP_WEATHER);
+    pump(260);
+    lv_obj_t * shell2 = shell_of(w2);
+    CHECK(shell2 != NULL && shell2 != shell1, "second instance needs its own shell");
+    CHECK(find_label_with_text(shell2, "Weather 2") != NULL, "second instance is numbered");
+    CHECK(find_label_with_text(shell1, "Weather") != NULL, "first instance keeps its title");
+    CHECK(find_label_with_text(shell2, "Open-Meteo") != NULL, "each instance has its own content");
+    CHECK(desk_wm_get(w1)->frame.x1 != desk_wm_get(w2)->frame.x1, "instances should not overlap exactly");
+
+    /* ---- 4. 数据是共享的，界面是各自的 ---- */
     desktop_vm_refresh_all();
     pump(900);
-
-    /* 离线 fixture 走完了 HTTP -> 解析 -> 状态 的完整链路 */
     CHECK_INT(lv_subject_get_int(&desk_weather_state), UI_ASYNC_OK);
     CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);
-    CHECK_STR(lv_subject_get_string(&desk_weather_desc), "Overcast");
-    CHECK_STR(lv_subject_get_string(&desk_weather_city), "Shanghai");
-    CHECK_STR(lv_subject_get_string(&desk_weather_temp_str), "31.4");
-    CHECK_INT(lv_subject_get_int(&desk_market_count), 4);
-    CHECK_STR(desktop_vm_ticker_price(0), "231.87");
-    CHECK_INT(desktop_vm_ticker_change(0), 109);         /* (231.87-229.35)/229.35 */
+    CHECK(find_label_with_text(shell1, "31.4 C") != NULL, "instance 1 shows the shared data");
+    CHECK(find_label_with_text(shell2, "31.4 C") != NULL, "instance 2 shows the same data");
 
-    /* ---- 换分辨率 = 换外壳。状态必须原封不动 ---- */
+    /* ---- 5. 拖拽：全程不碰模型，松手 commit 一次，且不许跳 ---- */
+    const desk_win_t * m = desk_wm_get(w2);
+    int32_t grab_x = (m->frame.x1 + m->frame.x2) / 2;
+    int32_t grab_y = m->frame.y1 + 14;              /* 标题栏中段，避开交通灯和热区 */
+    lv_area_t before = m->frame;
+
+    mouse_move(grab_x, grab_y);
+    mouse_down();
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w2);   /* 按下即置顶 */
+
+    mouse_move(grab_x + 120, grab_y + 60);
+    /* 拖拽期间模型不动 —— 连续状态不走响应式 */
+    CHECK_INT(desk_wm_get(w2)->frame.x1, before.x1);
+    CHECK_INT(desk_wm_get(w2)->frame.y1, before.y1);
+    {
+        lv_area_t live;
+        lv_obj_get_coords(shell_of(w2), &live);
+        CHECK_INT(live.x1, before.x1 + 120);               /* 但控件确实跟着手走了 */
+        CHECK_INT(live.y1, before.y1 + 60);
+    }
+
+    mouse_up();
+    pump(260);
+    CHECK_INT(desk_wm_get(w2)->frame.x1, before.x1 + 120); /* 松手才 commit */
+    CHECK_INT(desk_wm_get(w2)->frame.y1, before.y1 + 60);
+    check_shell_matches_model(w2, "after drag commit");    /* 没有跳变 */
+
+    /* ---- 6. 拖到左边缘释放 = 贴左半屏 ---- */
+    m = desk_wm_get(w2);
+    grab_x = (m->frame.x1 + m->frame.x2) / 2;
+    grab_y = m->frame.y1 + 14;
+    mouse_move(grab_x, grab_y);
+    mouse_down();
+    mouse_move(2, 400);
+    CHECK_INT(lv_subject_get_int(&desk_wm_snap_hint), DESK_SNAP_LEFT);   /* 预览亮起来 */
+    mouse_up();
+    pump(260);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_TILED_LEFT);
+    CHECK_INT(lv_subject_get_int(&desk_wm_snap_hint), DESK_SNAP_NONE);   /* 预览收掉 */
+    desk_wm_get_workarea(&wa);
+    CHECK_INT(desk_wm_get(w2)->frame.x2, wa.x1 + lv_area_get_width(&wa) / 2 - 1);
+    check_shell_matches_model(w2, "after snap");
+
+    /* ---- 7. 交通灯改的是模型状态，不是控件 ---- */
+    desk_wm_apply_snap(w2, DESK_SNAP_NONE);
+    pump(260);
+    click_light(w2, 2);                                  /* 绿灯：最大化 */
+    pump(260);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_MAXIMIZED);
+    check_shell_matches_model(w2, "after zoom");
+
+    click_light(w2, 2);                                  /* 再点一次：还原 */
+    pump(260);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_NORMAL);
+
+    click_light(w2, 1);                                  /* 黄灯：最小化 */
+    pump(300);
+    CHECK_INT(desk_wm_get(w2)->state, DESK_WIN_MINIMIZED);
+    CHECK(lv_obj_has_flag(shell_of(w2), LV_OBJ_FLAG_HIDDEN), "minimized shell should be hidden");
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 2);    /* 还开着，只是藏起来了 */
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), w1); /* 焦点让出去 */
+
+    desk_wm_focus(w2);                                   /* 从 Dock 点回来 */
+    pump(300);
+    CHECK(!lv_obj_has_flag(shell_of(w2), LV_OBJ_FLAG_HIDDEN), "restored shell should be visible");
+
+    click_light(w2, 0);                                  /* 红灯：关闭 */
+    pump(220);
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 1);
+    CHECK(desk_wm_get(w2) == NULL, "closed window is gone from the model");
+    CHECK(lv_obj_has_flag(shell_of(w2), LV_OBJ_FLAG_HIDDEN), "closed shell should be hidden");
+
+    /* ---- 8. Dock 的运行指示点是 WM 的派生状态 ---- */
+    CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_WEATHER)), 1);
+    CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_MARKETS)), 0);
+    desk_chrome_launch(DESK_APP_MARKETS);                /* 没开就开一个 */
+    pump(260);
+    CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_MARKETS)), 1);
+    int32_t markets_id = desk_wm_top_of_app(DESK_APP_MARKETS);
+    CHECK(markets_id >= 0, "markets window should exist");
+    CHECK(find_label_with_text(shell_of(markets_id), "Stooq") != NULL, "markets content mounted");
+
+    desk_chrome_launch(DESK_APP_MARKETS);                /* 再点就是调到前台，不是再开一个 */
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 2);
+    CHECK_INT(lv_subject_get_int(&desk_wm_focused), markets_id);
+
+    /* ---- 9. 改分辨率：工作区跟着变，窗口全部还在里面 ---- */
     lv_display_set_resolution(disp, 900, 600);
-    pump(60);
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_MD);
-    CHECK_INT(lv_subject_get_int(&desk_open_count), 2);            /* 窗口还开着 */
-    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);        /* 数据还在 */
-    CHECK_INT(lv_subject_get_int(&desk_market_count), 4);
+    pump(120);
+    desk_wm_get_workarea(&wa);
+    CHECK_INT(wa.x2, 899);
+    CHECK(wa.y2 < 600, "workarea follows the new height");
 
-    lv_display_set_resolution(disp, 360, 640);
-    pump(60);
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_XS);
-    CHECK_INT(lv_subject_get_int(&desk_open_count), 2);
-    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);
+    bool all_inside = true;
+    for(int32_t i = 0; i < DESK_WIN_MAX; i++) {
+        const desk_win_t * w = desk_wm_get(i);
+        if(w == NULL) continue;
+        if(w->frame.x1 < wa.x1 || w->frame.x2 > wa.x2) all_inside = false;
+        if(w->frame.y1 < wa.y1 || w->frame.y2 > wa.y2) all_inside = false;
+    }
+    CHECK(all_inside, "no window may be stranded by a resolution change");
+    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);   /* 数据一个字节没动 */
 
-    /* 手机壳没有窗口，但"聚焦哪个应用"仍然驱动内容 */
-    desktop_vm_toggle(DESK_APP_SYSTEM);
-    CHECK_INT(lv_subject_get_int(&desk_focused_app), DESK_APP_SYSTEM);
+    lv_display_set_resolution(disp, 1280, 720);
+    pump(120);
 
-    /* ---- 弹窗在任何一种壳下都是同一套 ---- */
+    /* ---- 10. 启动器弹窗现在开的是真窗口 ---- */
     lv_subject_set_int(&desk_dialog, DESK_DLG_LAUNCHER);
     lv_obj_t * host = lv_obj_get_child(lv_layer_top(), 0);
-    CHECK(host && !lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "launcher should open on phone shell");
+    CHECK(host && !lv_obj_has_flag(host, LV_OBJ_FLAG_HIDDEN), "launcher should open");
 
-    /* 从启动器点一个还没打开的应用：打开它，并自动关掉启动器 */
-    CHECK(!desktop_vm_is_open(DESK_APP_SETTINGS), "Settings should be closed here");
-    lv_obj_t * tile = find_button(host, desktop_vm_app_icon(DESK_APP_SETTINGS));
+    int32_t before_count = lv_subject_get_int(&desk_wm_count);
+    lv_obj_t * tile = find_button(host, desk_app_icon(DESK_APP_SETTINGS));
     CHECK(tile != NULL, "launcher tile not found");
     if(tile) lv_obj_send_event(tile, LV_EVENT_CLICKED, NULL);
-    CHECK(desktop_vm_is_open(DESK_APP_SETTINGS), "tile click should open the app");
-    CHECK_INT(lv_subject_get_int(&desk_dialog), DESK_DLG_NONE);   /* 启动器自动关闭 */
+    pump(260);
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), before_count + 1);
+    CHECK_INT(lv_subject_get_int(&desk_dialog), DESK_DLG_NONE);   /* 启动器自动关掉 */
 
-    /* 回到大屏，一切照旧 */
-    lv_display_set_resolution(disp, 1280, 720);
-    pump(60);
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_LG);
-    CHECK_INT(lv_subject_get_int(&desk_weather_temp), 314);
-
-    /* 关掉全部窗口 */
-    desktop_vm_close_all();
-    CHECK_INT(lv_subject_get_int(&desk_open_count), 0);
-
+    /* ---- 11. 整屏销毁：静态句柄要一起作废，再建一次不能崩 ---- */
+    lv_obj_clean(scr);
     ui_modal_destroy(NULL);
+    desk_wm_spawn(DESK_APP_SYSTEM);      /* 视图没了，模型照常工作 */
+    desk_wm_close_all();
+    CHECK_INT(lv_subject_get_int(&desk_wm_count), 0);
+
+    desktop_create(scr);                 /* 再建一次 */
+    pump(60);
+    int32_t again = desk_wm_spawn(DESK_APP_SYSTEM);
+    pump(260);
+    CHECK(again >= 0 && shell_of(again) != NULL, "the view must rebuild cleanly");
+    CHECK(find_label_with_text(shell_of(again), "CPU") != NULL, "content mounts after rebuild");
+
+    desk_wm_close_all();
+    lv_obj_clean(scr);
+    ui_modal_destroy(NULL);
+    desk_wm_deinit();
     desktop_vm_deinit();
     ui_responsive_deinit();
     ui_http_set_fixture_dir(NULL);
     lv_display_set_resolution(disp, 240, 320);
 }
+
 
 /* ---- 23. 完整示例页面 ---- */
 static void test_dashboard_demo(void)
@@ -1579,6 +1813,12 @@ int main(void)
     lv_display_set_flush_cb(disp, flush_cb);
     lv_display_set_buffers(disp, draw_buf, NULL, sizeof(draw_buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
 
+    /* 拖拽测试要走真的输入流程，所以挂一个由全局变量驱动的指针设备 */
+    sim_indev = lv_indev_create();
+    lv_indev_set_type(sim_indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(sim_indev, sim_read_cb);
+    lv_indev_set_display(sim_indev, disp);
+
     ui_async_init();
 
     test_declarative_tree();
@@ -1601,7 +1841,7 @@ int main(void)
     test_responsive();
     test_json_csv();
     test_wm_core();
-    test_desktop_shells();
+    test_desktop_wm_view();
     test_modal();
     test_modal_focus_trap();
     test_dashboard_demo();

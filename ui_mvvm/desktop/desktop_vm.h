@@ -1,12 +1,12 @@
 /**
  * @file desktop_vm.h
- * @brief 桌面示例的 ViewModel。
+ * @brief 桌面示例的数据层。
  *
- * 这个示例的重点：**同一份 ViewModel，三种完全不同的外壳**。
- * 大屏是 macOS 风格（顶栏 + Dock + 浮动窗口），中屏是 Windows 风格
- * （底部任务栏 + 平铺窗口），小屏退化成手机（全屏单应用 + 底部标签栏）。
- * 三者之间靠 `UI_MATCH(&ui_screen_class)` 切换，View 全部重建，
- * 而下面这些状态一个都不用动 —— 这就是句柄解耦和数据驱动的价值。
+ * 这里只有**数据**：天气、行情、系统指标、设置开关，以及当前弹窗。
+ * 窗口的一切（开了几个、多大、谁在最上面、谁是焦点）属于 `desk_wm.h`。
+ *
+ * 分开的好处在多实例上最明显：同一个应用可以开两个窗口，两份界面读的是同一份数据，
+ * 各自独立滚动、独立刷新，而数据层完全不知道自己被显示了几次。
  */
 
 #ifndef DESKTOP_VM_H
@@ -50,18 +50,9 @@ typedef enum {
  * GLOBAL VARIABLES
  **********************/
 
-/* ---- 窗口管理 ----
- * 每个应用一个"是否打开"的布尔状态，而不是一个列表。这样窗口用 `.show_when`
- * 显示/隐藏而不是增删节点 —— 关掉再打开时窗口位置、滚动条都还在。 */
-extern lv_subject_t desk_focused_app;    /**< int: desk_app_t，当前聚焦的窗口 */
-extern lv_subject_t desk_open_count;     /**< int: 计算属性，打开的窗口数 */
+/* 窗口相关的状态不在这里 —— 那是 `desk_wm.h` 的事。
+ * 这个文件只管数据：天气、行情、系统、设置，以及弹窗。 */
 extern lv_subject_t desk_dialog;         /**< int: desk_dialog_t */
-
-/** 取某个应用的"是否打开"状态，直接用于 `.show_when` */
-lv_subject_t * desktop_vm_open_subject(desk_app_t app);
-
-/** 取"是否是当前聚焦窗口"的状态，用于任务栏高亮 */
-lv_subject_t * desktop_vm_focus_subject(desk_app_t app);
 
 /* ---- 天气（Open-Meteo） ---- */
 extern lv_subject_t desk_weather_state;  /**< int: ui_async_state_t */
@@ -94,16 +85,6 @@ extern lv_subject_t desk_autorefresh;    /**< int: 0/1 */
 
 void desktop_vm_init(void);
 void desktop_vm_deinit(void);
-
-/* ---- 窗口命令 ---- */
-void desktop_vm_open(desk_app_t app);
-void desktop_vm_close(desk_app_t app);
-void desktop_vm_toggle(desk_app_t app);
-void desktop_vm_close_all(void);
-bool desktop_vm_is_open(desk_app_t app);
-
-/** 供 UI_FOR 使用：第 index 个"已打开"的应用是哪个 */
-desk_app_t desktop_vm_open_at(uint32_t index);
 
 /** 应用的显示名与图标（LVGL 内置符号） */
 const char * desktop_vm_app_name(desk_app_t app);

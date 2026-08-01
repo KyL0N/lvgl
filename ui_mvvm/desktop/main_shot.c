@@ -8,10 +8,8 @@
  * 给了 fixture 目录就走离线模式（从本地文件读 API 响应），
  * 否则真的用 curl 去请求 Open-Meteo / Stooq。
  *
- * 会在同一份 ViewModel 上依次切换三种分辨率，各导出一张图：
- *   1280x720  -> macOS 风格外壳
- *    900x600  -> Windows 风格外壳
- *    360x640  -> 手机风格外壳
+ * 依次摆出窗口管理器的几个场景，各导出一张图：默认桌面 / 拖拽中带贴边预览 /
+ * 左右分屏 / 四宫格 / 单窗口最大化 / 启动器弹窗 / 换成 800x480。
  */
 
 #ifndef _DEFAULT_SOURCE
@@ -23,6 +21,8 @@
 
 #include "desktop.h"
 #include "desktop_vm.h"
+#include "desk_wm.h"
+#include "desk_wm_view.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,25 +178,67 @@ int main(int argc, char ** argv)
     }
 
     desktop_vm_init();
+    desk_wm_init();
     desktop_create(lv_screen_active());
     desktop_start_timers(0);
 
-    /* 打开几个窗口，让截图上有东西看 */
-    desktop_vm_open(DESK_APP_WEATHER);
-    desktop_vm_open(DESK_APP_MARKETS);
-    desktop_vm_open(DESK_APP_SYSTEM);
-    desktop_vm_open(DESK_APP_SETTINGS);
+    /* 开几个窗口。注意第二个 Weather —— 多实例是这套 WM 的重点之一 */
+    int32_t weather  = desk_wm_spawn(DESK_APP_WEATHER);
+    int32_t markets  = desk_wm_spawn(DESK_APP_MARKETS);
+    int32_t system_w = desk_wm_spawn(DESK_APP_SYSTEM);
+    desk_wm_spawn(DESK_APP_SETTINGS);
+    int32_t weather2 = desk_wm_spawn(DESK_APP_WEATHER);
     desktop_vm_refresh_all();
 
     pump(1200);                                /* 等数据回来 */
+    shoot(disp, 1280, 720, "1-desktop");
 
-    shoot(disp, 1280, 720, "1-macos-shell");
-    shoot(disp,  900, 600, "2-windows-shell");
-    shoot(disp,  360, 640, "3-phone-shell");
+    /* 拖拽中：窗口跟着手走，同时左半屏亮出贴边预览。
+     * 直接摆出这一刻的状态，不用真去驱动一个指针设备 */
+    if(weather2 >= 0) {
+        desk_wm_focus(weather2);
+        lv_area_t f = desk_wm_get(weather2)->frame;
+        int32_t dx = 40 - f.x1, dy = 150 - f.y1;
+        f.x1 += dx; f.x2 += dx; f.y1 += dy; f.y2 += dy;
+        lv_obj_t * shell = desk_wm_view_shell(weather2);
+        if(shell) lv_obj_set_pos(shell, f.x1, f.y1);
+        desk_wm_set_snap_hint(DESK_SNAP_LEFT);
+        shoot(disp, 1280, 720, "2-dragging-with-snap-preview");
+        desk_wm_set_snap_hint(DESK_SNAP_NONE);
+        desk_wm_set_frame(weather2, &f);
+        pump(300);
+    }
 
-    /* 弹窗也来一张：证明它在三种壳下是同一套代码 */
+    /* 左右分屏 */
+    desk_wm_set_layout(DESK_LAYOUT_SPLIT);
+    pump(300);
+    shoot(disp, 1280, 720, "3-split-layout");
+
+    /* 四宫格 */
+    desk_wm_set_layout(DESK_LAYOUT_GRID);
+    pump(300);
+    shoot(disp, 1280, 720, "4-grid-layout");
+
+    desk_wm_set_layout(DESK_LAYOUT_FLOATING);
+    pump(300);
+
+    /* 单窗口最大化 + 另外几个最小化到 Dock */
+    if(markets >= 0) desk_wm_minimize(markets);
+    if(system_w >= 0) desk_wm_minimize(system_w);
+    if(weather >= 0) {
+        desk_wm_focus(weather);
+        desk_wm_toggle_zoom(weather);
+    }
+    pump(400);
+    shoot(disp, 1280, 720, "5-maximized");
+
+    /* 启动器弹窗 */
     lv_subject_set_int(&desk_dialog, DESK_DLG_LAUNCHER);
-    shoot(disp, 1280, 720, "4-launcher-modal");
+    shoot(disp, 1280, 720, "6-launcher-modal");
+    lv_subject_set_int(&desk_dialog, DESK_DLG_NONE);
+
+    /* 换个小屏：工作区跟着缩，窗口一个都没跑出去 */
+    shoot(disp, 800, 480, "7-resized-800x480");
 
     printf("\nweather state=%d  temp=%d  markets=%d loaded\n",
            (int)lv_subject_get_int(&desk_weather_state),
@@ -205,6 +247,7 @@ int main(int argc, char ** argv)
 
     desktop_stop_timers();
     ui_modal_destroy(NULL);
+    desk_wm_deinit();
     desktop_vm_deinit();
     ui_responsive_deinit();
     ui_async_deinit();

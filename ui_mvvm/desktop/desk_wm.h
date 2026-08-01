@@ -141,6 +141,16 @@ lv_subject_t * desk_wm_app_subject(int32_t id);
 /** 窗口标题（string），如 "Weather" / "Weather 2"。用于标题栏 `.bind` */
 lv_subject_t * desk_wm_title_subject(int32_t id);
 
+/**
+ * 某个应用是否还有窗口开着（含最小化的）。用于 Dock 的运行指示点。
+ * 这是"哪个窗口装哪个应用"的派生状态，放在这里而不是 Dock 里，
+ * 是因为它属于窗口管理的事实，Dock 只是恰好第一个用到它的人。
+ */
+lv_subject_t * desk_wm_app_running_subject(desk_app_t app);
+
+/** 该应用最前面的那个窗口；没有则返回 -1 */
+int32_t desk_wm_top_of_app(desk_app_t app);
+
 /*--------------------------------
  * 工作区：菜单栏与 Dock 之外的可用矩形
  *--------------------------------*/
