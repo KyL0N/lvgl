@@ -95,6 +95,18 @@ void ui_apply_common(lv_obj_t * obj, const UI_Common * c)
     if(c->show_if)   lv_obj_bind_flag_if_not_eq(obj, c->show_if, LV_OBJ_FLAG_HIDDEN, c->show_if_eq);
     if(c->enable_if)  lv_obj_bind_state_if_not_eq(obj, c->enable_if, LV_STATE_DISABLED, c->enable_if_eq);
     if(c->disable_if) lv_obj_bind_state_if_eq(obj, c->disable_if, LV_STATE_DISABLED, c->disable_if_eq);
+
+    /* 条件样式。借 LV_STATE_USER_1 当"这个条件成立"的载体：
+     * 状态位由绑定自动维护，外观差异全部落在样式表里，回调里一行 set_style 都没有。
+     * 这是"聚焦的窗口更亮""选中的色板带个环"这类需求唯一需要写的东西。 */
+    if(c->style_on && (c->style_when || c->style_if)) {
+        lv_obj_add_style(obj, (lv_style_t *)c->style_on, LV_STATE_USER_1);
+        if(c->style_when) lv_obj_bind_state_if_not_eq(obj, c->style_when, LV_STATE_USER_1, 0);
+        else              lv_obj_bind_state_if_eq(obj, c->style_if, LV_STATE_USER_1, c->style_if_eq);
+    }
+    else if(c->style_on) {
+        LV_LOG_WARN("ui: .style_on given without .style_when / .style_if; it will never apply");
+    }
 #endif
 
     if(c->ref)  *c->ref = obj;

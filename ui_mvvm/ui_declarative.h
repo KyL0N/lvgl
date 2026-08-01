@@ -148,6 +148,15 @@ typedef void (*ui_init_cb_t)(lv_obj_t * obj, void * user_data);
     int32_t             enable_if_eq;                                                      \
     lv_subject_t *      disable_if;   /**< 等于 disable_if_eq 时 DISABLED */                  \
     int32_t             disable_if_eq;                                                     \
+    /** 条件样式：状态满足时额外套上 `.style_on`。                                            \
+     *  用来表达"聚焦的窗口更亮""选中的色板带个环"这类**由状态决定的外观**。                   \
+     *  和 `.show_when` 一样分两种写法：`.style_when` 判非 0，                                 \
+     *  `.style_if` + `.style_if_eq` 判具体值。                                              \
+     *  @note 实现上占用 `LV_STATE_USER_1`，同一控件别再自己用这个状态位。 */                  \
+    const lv_style_t *  style_on;                                                          \
+    lv_subject_t *      style_when;                                                        \
+    lv_subject_t *      style_if;                                                          \
+    int32_t             style_if_eq;                                                       \
     lv_obj_t **         ref;          /**< 逃生舱：把句柄写回给调用方 */                       \
     ui_init_cb_t        init;         /**< 创建后回调 */                                      \
     void *              init_ud;
@@ -173,6 +182,8 @@ typedef struct {
         .show_if = (p)->show_if, .show_if_eq = (p)->show_if_eq, \
         .enable_if = (p)->enable_if, .enable_if_eq = (p)->enable_if_eq, \
         .disable_if = (p)->disable_if, .disable_if_eq = (p)->disable_if_eq, \
+        .style_on = (p)->style_on, .style_when = (p)->style_when,   \
+        .style_if = (p)->style_if, .style_if_eq = (p)->style_if_eq, \
         .ref = (p)->ref, .init = (p)->init, .init_ud = (p)->init_ud })
 
 /** 容器（Flex / 自由定位）属性 */

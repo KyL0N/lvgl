@@ -150,12 +150,29 @@ typedef enum {
 
     DESK_STYLE_SWATCH_SELECTED,    /**< 色板选中环，挂在 LV_STATE_USER_1 上 */
 
+    /*--------------------------------
+     * 下面这些由 LVGL 主题回调自动挂到对应控件上，界面代码不用碰。
+     * 列在这里是为了让"这套外观一共由哪些样式构成"能一眼看全。
+     *--------------------------------*/
+    DESK_STYLE_W_BUTTON,           /**< 所有 lv_button */
+    DESK_STYLE_W_BUTTON_PRESSED,
+    DESK_STYLE_W_BUTTON_DISABLED,
+    DESK_STYLE_W_KNOB,             /**< 滑杆/开关的圆钮 */
+    DESK_STYLE_W_TRACK,            /**< 滑杆/进度条的槽 */
+    DESK_STYLE_W_INDICATOR,        /**< 已填充的部分 */
+    DESK_STYLE_W_FIELD,            /**< 输入框、下拉框 */
+    DESK_STYLE_W_FIELD_FOCUSED,
+    DESK_STYLE_W_SCROLLBAR,        /**< macOS 那种细的、悬浮的滚动条 */
+
     /** 强调色色板。第 i 格是 `DESK_STYLE_SWATCH + i`，必须放在最后 */
     DESK_STYLE_SWATCH,
     DESK_STYLE_COUNT = DESK_STYLE_SWATCH + DESK_ACCENT_COUNT,
 } desk_style_role_t;
 
-/** 直接喂给 DSL 的 `.style` */
+/**
+ * 直接喂给 DSL 的 `.style`。文字角色的样式里已经带了字号，
+ * 所以 `.style = desk_style(DESK_STYLE_LABEL_SECONDARY)` 一句就把颜色和字号都定了。
+ */
 const lv_style_t * desk_style(desk_style_role_t role);
 
 /** 需要挂在某个状态上时用（DSL 的 `.style` 只能挂默认态） */
@@ -164,8 +181,13 @@ void desk_style_add(lv_obj_t * obj, desk_style_role_t role, lv_style_selector_t 
 /*--------------------------------------------------------------------------
  * 排版 —— 角色名照搬 macOS 的语义字体样式
  *
- * LVGL 的字体是预编译位图，`UI_SP()` 缩放不了，所以按屏幕档位挑一套。
- * 字体不随外观变，因此它不进共享样式，由调用点显式传 `.font`。
+ * LVGL 的字体是预编译位图，`UI_SP()` 缩放不了，所以按屏幕档位挑一套；
+ * 屏幕档位变了主题会重算，字号跟着走。
+ *
+ * **字号已经包含在上面那些文字样式里**（`DESK_STYLE_LABEL` 系列、
+ * `DESK_STYLE_LABEL_SECONDARY` 等），所以正常情况下写一个 `.style` 就够了，
+ * 不用再单独传 `.font`。下面这个函数是给"字号和角色不一致"的少数地方用的，
+ * 比如温度那种要特别大的数字。
  *--------------------------------------------------------------------------*/
 
 typedef enum {

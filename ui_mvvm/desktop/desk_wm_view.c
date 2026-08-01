@@ -162,12 +162,18 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
     lv_obj_t *   titlebar = NULL;
     lv_obj_t *   content  = NULL;
 
+    /* 聚焦时的外观差异全部写在这里：`.style_on` + `.style_when` 一对属性，
+     * 状态位、绑定、样式挂载都由 DSL 处理，下面不再有任何"记得同步"的代码 */
+    lv_subject_t * focus = desk_wm_focus_subject(id);
+
     UI_VBOX(.ref = &vw->shell, .pad = UI_ZERO, .gap = UI_ZERO,
-            .style = desk_style(DESK_STYLE_WINDOW), .hidden = 1, .no_scroll = 1) {
+            .style = desk_style(DESK_STYLE_WINDOW), .hidden = 1, .no_scroll = 1,
+            .style_on = desk_style(DESK_STYLE_WINDOW_ACTIVE), .style_when = focus) {
 
         UI_HBOX(.ref = &titlebar, .h = UI_SP(DESK_H_TITLEBAR), .pad = UI_SP(DESK_SPACE_MD),
                 .gap = UI_SP(DESK_SPACE_SM), .style = desk_style(DESK_STYLE_TITLEBAR),
-                .cross_align = LV_FLEX_ALIGN_CENTER, .clickable = 1) {
+                .cross_align = LV_FLEX_ALIGN_CENTER, .clickable = 1,
+                .style_on = desk_style(DESK_STYLE_TITLEBAR_ACTIVE), .style_when = focus) {
 
             UI_HBOX(.ref = &vw->lights, .w = UI_CONTENT, .h = UI_CONTENT, .pad = UI_ZERO,
                     .gap = UI_SP(DESK_GAP_LIGHT), .transparent = 1,
@@ -180,8 +186,7 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
             /* 标题居中：左边是交通灯，右边补一块同宽的空占位，中间 grow */
             UI_LABEL(.bind = desk_wm_title_subject(id), .grow = 1,
                      .text_align = LV_TEXT_ALIGN_CENTER,
-                     .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-                     .font = desk_font(DESK_FONT_CALLOUT));
+                     .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
             UI_SPACER(.w = UI_SP(DESK_D_LIGHT * 3 + DESK_GAP_LIGHT * 2));
         }
 
@@ -201,16 +206,6 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
     }
 
     if(vw->shell == NULL) return;
-
-    /* 聚焦 = LV_STATE_USER_1。LVGL 没有"窗口焦点"这种状态位，借一个用户位来做。
-     * 好处是聚焦/失焦的全部视觉差异都落在样式表里：这里只说"这个状态位跟着焦点走"，
-     * 具体差多少由主题决定，回调里一个 set_style 都没有 */
-    lv_subject_t * focus = desk_wm_focus_subject(id);
-    lv_obj_bind_state_if_eq(vw->shell, focus, LV_STATE_USER_1, 1);
-    desk_style_add(vw->shell, DESK_STYLE_WINDOW_ACTIVE, LV_STATE_USER_1);
-
-    lv_obj_bind_state_if_eq(titlebar, focus, LV_STATE_USER_1, 1);
-    desk_style_add(titlebar, DESK_STYLE_TITLEBAR_ACTIVE, LV_STATE_USER_1);
 
     lv_obj_add_event_cb(titlebar, titlebar_event_cb, LV_EVENT_PRESSED, PACK(id, 0));
     lv_obj_add_event_cb(titlebar, titlebar_event_cb, LV_EVENT_PRESSING, PACK(id, 0));
@@ -248,16 +243,14 @@ static void add_light(lv_obj_t * ui_parent, int32_t id, desk_style_role_t lit, c
 {
     lv_obj_t * dot = NULL;
 
+    /* 失焦时三个灯一起变灰，这是 macOS 最好认的一个细节。
+     * 默认态是灰的，亮色只在聚焦时才套上去 —— 一对属性，没有回调 */
     UI_BUTTON(.ref = &dot, .w = UI_SP(DESK_D_LIGHT), .h = UI_SP(DESK_D_LIGHT), .pad = UI_ZERO,
               .style = desk_style(DESK_STYLE_LIGHT_INACTIVE), .on_click = cb,
-              .user_data = PACK(id, 0));
+              .user_data = PACK(id, 0),
+              .style_on = desk_style(lit), .style_when = desk_wm_focus_subject(id));
 
     if(dot == NULL) return;
-
-    /* 失焦时三个灯一起变灰，这是 macOS 最好认的一个细节。
-     * 默认态是灰的，亮色只挂在聚焦态上 —— 两句声明，没有回调 */
-    lv_obj_bind_state_if_eq(dot, desk_wm_focus_subject(id), LV_STATE_USER_1, 1);
-    desk_style_add(dot, lit, LV_STATE_USER_1);
 
     lv_obj_t * lb = lv_label_create(dot);
     lv_label_set_text(lb, glyph);

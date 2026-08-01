@@ -30,8 +30,11 @@ typedef struct {
 
 static void appearance_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
 static void rebuild_styles(void);
+static void rebuild_widget_styles(void);
 static void refresh_tree(lv_obj_t * obj);
 static void style_set_surface(lv_style_t * s, desk_color_role_t bg, int32_t radius);
+static void theme_apply_cb(lv_theme_t * th, lv_obj_t * obj);
+static void install_theme(void);
 
 /**********************
  *  GLOBAL VARIABLES
@@ -48,6 +51,10 @@ static bool            initialized;
 static lv_style_t      styles[DESK_STYLE_COUNT];
 static lv_observer_t * appearance_obs;
 static lv_observer_t * accent_obs;
+static lv_observer_t * screen_obs;
+
+/** 我们自己的子主题。父主题是 LVGL 默认主题，我们只在它之上覆盖 */
+static lv_theme_t *    desk_lv_theme;
 
 /**
  * 调色板。左列浅色外观，右列深色外观。
@@ -120,11 +127,15 @@ void desk_theme_init(void)
 
     initialized = true;
     rebuild_styles();
+    install_theme();
 
-    /* 外观和强调色一变就重算所有样式。订阅即触发，所以上面那次 rebuild
-     * 其实会被立刻再跑一遍，代价可以忽略，换来的是不用区分首次和后续 */
+    /* 外观、强调色、屏幕档位任一变化都重算所有样式。订阅即触发，所以上面那次
+     * rebuild 会被立刻再跑一遍，代价可以忽略，换来的是不用区分首次和后续。
+     *
+     * 屏幕档位也订阅，是因为字号在样式里 —— 换了档位字号得跟着换。 */
     appearance_obs = lv_subject_add_observer(&desk_appearance, appearance_observer_cb, NULL);
     accent_obs     = lv_subject_add_observer(&desk_accent, appearance_observer_cb, NULL);
+    screen_obs     = lv_subject_add_observer(&ui_screen_class, appearance_observer_cb, NULL);
 }
 
 void desk_theme_deinit(void)
@@ -139,6 +150,19 @@ void desk_theme_deinit(void)
     if(accent_obs) {
         lv_observer_remove(accent_obs);
         accent_obs = NULL;
+    }
+    if(screen_obs) {
+        lv_observer_remove(screen_obs);
+        screen_obs = NULL;
+    }
+
+    /* 先把主题摘掉再 reset 样式：主题还挂着的话，退出前新建的任何控件
+     * （比如 LVGL 内部重建滚动条）都会去引用已经被释放的样式 */
+    if(desk_lv_theme) {
+        lv_display_t * disp = lv_display_get_default();
+        if(disp) lv_display_set_theme(disp, lv_theme_default_get());
+        lv_theme_delete(desk_lv_theme);
+        desk_lv_theme = NULL;
     }
 
     for(int32_t i = 0; i < DESK_STYLE_COUNT; i++) lv_style_reset(&styles[i]);
@@ -252,10 +276,13 @@ static void rebuild_styles(void)
      * 所以下面那次 report_style_change 会把两边的改动一起带出去。 */
     lv_display_t * disp0 = lv_display_get_default();
     if(disp0) {
-        lv_theme_t * th = lv_theme_default_init(disp0, ui_color(accent),
-                                                ui_color(desk_color(DESK_COLOR_LABEL_SECONDARY)),
-                                                dark, LV_FONT_DEFAULT);
-        lv_display_set_theme(disp0, th);
+        /* 只重算，**不要**在这里 lv_display_set_theme()：
+         * 那会把 install_theme() 装上的子主题又换回默认主题，而本函数每次
+         * 换外观都会跑 —— 订阅即触发，于是子主题装上的下一刻就被冲掉了。
+         * 默认主题是个单例，就地重写即可，子主题的 parent 指的就是它。 */
+        lv_theme_default_init(disp0, ui_color(accent),
+                              ui_color(desk_color(DESK_COLOR_LABEL_SECONDARY)),
+                              dark, LV_FONT_DEFAULT);
     }
 #endif
 
@@ -346,13 +373,20 @@ static void rebuild_styles(void)
     lv_style_set_border_opa(s, LV_OPA_COVER);
     lv_style_set_radius(s, ui_sp(DESK_SPACE_SM));
 
-    /* ---- 文字三级 ---- */
-    lv_style_set_text_color(&styles[DESK_STYLE_LABEL],
-                            ui_color(desk_color(DESK_COLOR_LABEL)));
-    lv_style_set_text_color(&styles[DESK_STYLE_LABEL_SECONDARY],
-                            ui_color(desk_color(DESK_COLOR_LABEL_SECONDARY)));
-    lv_style_set_text_color(&styles[DESK_STYLE_LABEL_TERTIARY],
-                            ui_color(desk_color(DESK_COLOR_LABEL_TERTIARY)));
+    /* ---- 文字三级。**字号也在这里**，所以调用点写一个 `.style` 就够了 ----
+     * 层级本来就是"颜色 + 字号"共同表达的一件事，拆成两个属性去写，
+     * 只会让两者迟早对不上：改了颜色忘了字号，或者反过来 */
+    s = &styles[DESK_STYLE_LABEL];
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
+    lv_style_set_text_font(s, desk_font(DESK_FONT_BODY));
+
+    s = &styles[DESK_STYLE_LABEL_SECONDARY];
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL_SECONDARY)));
+    lv_style_set_text_font(s, desk_font(DESK_FONT_CALLOUT));
+
+    s = &styles[DESK_STYLE_LABEL_TERTIARY];
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL_TERTIARY)));
+    lv_style_set_text_font(s, desk_font(DESK_FONT_FOOTNOTE));
 
     /* ---- 交通灯。默认态全灰，聚焦时（LV_STATE_USER_1）才亮出三色 ---- */
     s = &styles[DESK_STYLE_LIGHT_INACTIVE];
@@ -388,6 +422,8 @@ static void rebuild_styles(void)
     lv_style_set_border_opa(s, LV_OPA_COVER);
     lv_style_set_pad_all(s, ui_sp(2));
 
+    rebuild_widget_styles();
+
     /* 让所有挂了这些样式的控件重新取值。传 NULL = 全部样式 */
     lv_obj_report_style_change(NULL);
 
@@ -400,6 +436,193 @@ static void rebuild_styles(void)
         refresh_tree(lv_display_get_layer_sys(d));
         d = lv_display_get_next(d);
     }
+}
+
+/*--------------------------------
+ * 控件级样式：把 macOS 的形状语言压到 LVGL 每一类控件上
+ *--------------------------------*/
+
+/**
+ * 只改 `lv_theme_default_init()` 的主色是不够的：那只换了颜色，
+ * 形状语言还是 LVGL 的 —— 圆角、内边距、按钮高度、开关比例、
+ * 尤其是那条又粗又实的滚动条，都不是 macOS 的样子。
+ *
+ * 这里做的是一个**子主题**：父主题仍是 LVGL 默认主题（所以没被照顾到的控件
+ * 依然有合理外观，不会变成裸对象），我们的回调在它之后跑，因此优先级更高。
+ * 好处是这套外观对**任何人新建的控件**都成立，不只是本工程显式挂过样式的那些。
+ */
+static void rebuild_widget_styles(void)
+{
+    ui_color_t accent = desk_color(DESK_COLOR_ACCENT);
+    lv_style_t * s;
+
+    /* ---- 按钮：macOS 的按钮是圆角小、无边框、不带阴影的 ----
+     *
+     * 这里**只管外观，不管几何**：不设 min_height，也不设内边距。
+     * 主题一旦规定尺寸，所有非常规用法就全被撑坏 —— 交通灯是 12x12 的圆点，
+     * 色板是 20x20 的方块，它们也都是 lv_button。之前设了 min_height 28，
+     * 交通灯当场变成 12x28 的椭圆并把标题栏顶穿。
+     * 尺寸留给调用点，父主题的内边距照旧生效。 */
+    s = &styles[DESK_STYLE_W_BUTTON];
+    style_set_surface(s, DESK_COLOR_CONTROL_BG, DESK_RADIUS_CONTROL);
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
+    lv_style_set_text_font(s, desk_font(DESK_FONT_CALLOUT));
+    lv_style_set_shadow_width(s, 0);
+
+    /* 按下去是压暗一点，不是换个颜色 */
+    s = &styles[DESK_STYLE_W_BUTTON_PRESSED];
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_bg_color(s, lv_color_darken(ui_color(desk_color(DESK_COLOR_CONTROL_BG)), 40));
+
+    /* macOS 的禁用态就是整体变淡，不是变灰 —— 用 opa 而不是换色 */
+    s = &styles[DESK_STYLE_W_BUTTON_DISABLED];
+    lv_style_set_opa(s, LV_OPA_40);
+
+    /* ---- 滑杆/开关的圆钮：白色 + 一点阴影，这是 macOS 最好认的一处 ---- */
+    s = &styles[DESK_STYLE_W_KNOB];
+    lv_style_set_bg_color(s, lv_color_white());
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+    lv_style_set_border_width(s, 0);
+    lv_style_set_shadow_color(s, lv_color_black());
+    lv_style_set_shadow_opa(s, LV_OPA_30);
+    lv_style_set_shadow_width(s, ui_sp(4));
+    lv_style_set_shadow_offset_y(s, ui_sp(1));
+    lv_style_set_pad_all(s, ui_sp(2));
+
+    /* ---- 槽与填充 ---- */
+    s = &styles[DESK_STYLE_W_TRACK];
+    lv_style_set_bg_color(s, ui_color(desk_color(DESK_COLOR_SEPARATOR)));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+    lv_style_set_border_width(s, 0);
+
+    s = &styles[DESK_STYLE_W_INDICATOR];
+    lv_style_set_bg_color(s, ui_color(accent));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+
+    /* ---- 输入类：底色是"凹进去"的，聚焦时描一圈强调色 ---- */
+    s = &styles[DESK_STYLE_W_FIELD];
+    style_set_surface(s, DESK_COLOR_WINDOW_BG, DESK_RADIUS_CONTROL);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_width(s, 1);
+    lv_style_set_border_color(s, ui_color(desk_color(DESK_COLOR_SEPARATOR)));
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
+    lv_style_set_pad_all(s, ui_sp(DESK_SPACE_SM));
+
+    s = &styles[DESK_STYLE_W_FIELD_FOCUSED];
+    lv_style_set_border_color(s, ui_color(accent));
+    lv_style_set_border_width(s, 2);
+    lv_style_set_outline_color(s, ui_color(accent));
+    lv_style_set_outline_opa(s, LV_OPA_30);
+    lv_style_set_outline_width(s, ui_sp(3));
+
+    /* ---- 滚动条：macOS 是细的、圆的、悬浮的，且没有槽 ----
+     * 默认主题那条又粗又实的竖条是整套界面里最不像 macOS 的一处 */
+    s = &styles[DESK_STYLE_W_SCROLLBAR];
+    lv_style_set_bg_color(s, ui_color(desk_color(DESK_COLOR_LABEL_TERTIARY)));
+    lv_style_set_bg_opa(s, LV_OPA_60);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+    lv_style_set_width(s, ui_sp(5));
+    lv_style_set_pad_right(s, ui_sp(2));
+    lv_style_set_pad_top(s, ui_sp(2));
+    lv_style_set_pad_bottom(s, ui_sp(2));
+    lv_style_set_border_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+}
+
+/**
+ * 建控件时按类别挂样式。父主题（LVGL 默认）已经跑过了，这里是在它之上覆盖。
+ *
+ * 注意不要在这里碰 `lv_obj_class` 本身：容器的外观由 DSL 和各处的 `.style` 决定，
+ * 在这里给所有对象统一加底色会把窗口、壁纸、透明布局容器全部染上颜色。
+ */
+static void theme_apply_cb(lv_theme_t * th, lv_obj_t * obj)
+{
+    LV_UNUSED(th);
+
+    /* 滚动条是每个可滚动对象都有的一个 part，所以对所有对象都挂 */
+    lv_obj_add_style(obj, &styles[DESK_STYLE_W_SCROLLBAR], LV_PART_SCROLLBAR);
+
+#if LV_USE_BUTTON
+    if(lv_obj_check_type(obj, &lv_button_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_BUTTON], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_BUTTON_PRESSED], LV_STATE_PRESSED);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_BUTTON_DISABLED], LV_STATE_DISABLED);
+        return;
+    }
+#endif
+#if LV_USE_SWITCH
+    if(lv_obj_check_type(obj, &lv_switch_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_TRACK], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_INDICATOR], LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_KNOB], LV_PART_KNOB);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_BUTTON_DISABLED], LV_STATE_DISABLED);
+        return;
+    }
+#endif
+#if LV_USE_SLIDER
+    if(lv_obj_check_type(obj, &lv_slider_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_TRACK], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_INDICATOR], LV_PART_INDICATOR);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_KNOB], LV_PART_KNOB);
+        return;
+    }
+#endif
+#if LV_USE_BAR
+    if(lv_obj_check_type(obj, &lv_bar_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_TRACK], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_INDICATOR], LV_PART_INDICATOR);
+        return;
+    }
+#endif
+#if LV_USE_TEXTAREA
+    if(lv_obj_check_type(obj, &lv_textarea_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_FIELD], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_FIELD_FOCUSED], LV_STATE_FOCUSED);
+        return;
+    }
+#endif
+#if LV_USE_DROPDOWN
+    if(lv_obj_check_type(obj, &lv_dropdown_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_FIELD], 0);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_FIELD_FOCUSED], LV_STATE_FOCUSED);
+        return;
+    }
+#endif
+#if LV_USE_CHECKBOX
+    if(lv_obj_check_type(obj, &lv_checkbox_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_FIELD], LV_PART_INDICATOR);
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_INDICATOR], LV_PART_INDICATOR | LV_STATE_CHECKED);
+        return;
+    }
+#endif
+#if LV_USE_SPINNER
+    if(lv_obj_check_type(obj, &lv_spinner_class)) {
+        lv_obj_add_style(obj, &styles[DESK_STYLE_W_INDICATOR], LV_PART_INDICATOR);
+        return;
+    }
+#endif
+}
+
+static void install_theme(void)
+{
+    lv_display_t * disp = lv_display_get_default();
+    if(disp == NULL || desk_lv_theme) return;
+
+    lv_theme_t * base = lv_display_get_theme(disp);
+    if(base == NULL) return;
+
+    desk_lv_theme = lv_theme_create();
+    if(desk_lv_theme == NULL) return;
+
+    /* 父主题保留 LVGL 默认主题：没被上面照顾到的控件仍有合理外观，
+     * 不会因为漏了一类就变成没有任何样式的裸对象 */
+    lv_theme_copy(desk_lv_theme, base);
+    lv_theme_set_parent(desk_lv_theme, base);
+    lv_theme_set_apply_cb(desk_lv_theme, theme_apply_cb);
+    lv_display_set_theme(disp, desk_lv_theme);
 }
 
 static void refresh_tree(lv_obj_t * obj)

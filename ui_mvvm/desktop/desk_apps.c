@@ -45,7 +45,7 @@ static UI_FRAGMENT(weather_loading)
 static UI_FRAGMENT(weather_ready)
 {
     UI_VBOX(.gap = UI_SP(DESK_SPACE_XS)) {
-        UI_LABEL(.bind = &desk_weather_city, .style = desk_style(DESK_STYLE_LABEL_SECONDARY), .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.bind = &desk_weather_city, .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
         UI_LABEL(.bind = &desk_weather_temp_str, .fmt = "%s C", .font = desk_font(DESK_FONT_LARGE_TITLE),
                  .style = desk_style(DESK_STYLE_LABEL));
         UI_LABEL(.bind = &desk_weather_desc, .style = desk_style(DESK_STYLE_LABEL));
@@ -58,15 +58,14 @@ static UI_FRAGMENT(weather_error)
 {
     UI_VBOX(.gap = UI_SP(DESK_SPACE_XS + 2)) {
         UI_LABEL(.text = LV_SYMBOL_WARNING "  Request failed", .style = desk_style(DESK_STYLE_LABEL));
-        UI_LABEL(.text = "Check network or API host", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = "Check network or API host", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
     }
 }
 
 UI_FRAGMENT(desk_app_weather)
 {
     UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
-        UI_LABEL(.text = "Open-Meteo", .grow = 1, .style = desk_style(DESK_STYLE_LABEL_SECONDARY), .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = "Open-Meteo", .grow = 1, .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
         UI_BUTTON(.text = LV_SYMBOL_REFRESH, .w = UI_SP(36), .h = UI_SP(DESK_H_CONTROL),
                   .on_click = on_refresh_clicked, .user_data = (void *)(uintptr_t)DESK_APP_WEATHER,
                   .disable_if = &desk_weather_state, .disable_if_eq = UI_ASYNC_LOADING);
@@ -93,22 +92,21 @@ static UI_ITEM(ticker_row)
     UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
         UI_LABEL(.text = desktop_vm_ticker_name(index), .w = UI_SP(64), .style = desk_style(DESK_STYLE_LABEL));
         UI_LABEL(.text = desktop_vm_ticker_price(index), .grow = 1, .style = desk_style(DESK_STYLE_LABEL));
-        UI_LABEL(.text = desk_fmt_pct(change), .color = color, .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = desk_fmt_pct(change), .color = color);
     }
 }
 
 UI_FRAGMENT(desk_app_markets)
 {
     UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
-        UI_LABEL(.text = "Stooq", .grow = 1, .style = desk_style(DESK_STYLE_LABEL_SECONDARY), .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = "Stooq", .grow = 1, .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
         UI_BUTTON(.text = LV_SYMBOL_REFRESH, .w = UI_SP(36), .h = UI_SP(DESK_H_CONTROL),
                   .on_click = on_refresh_clicked, .user_data = (void *)(uintptr_t)DESK_APP_MARKETS);
     }
 
     UI_FOR(.count = &desk_market_count, .item_render = ticker_row, .gap = UI_SP(DESK_SPACE_XS + 2));
 
-    UI_LABEL(.bind = &desk_market_updated, .fmt = "updated %s", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-             .font = desk_font(DESK_FONT_CALLOUT));
+    UI_LABEL(.bind = &desk_market_updated, .fmt = "updated %s", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
 }
 
 /*--------------------------------
@@ -148,37 +146,30 @@ UI_FRAGMENT(desk_app_settings)
 
     /* 布局模式：三个按钮各自把全局状态设成一个值。当前生效的那个按 `.disable_if`
      * 自己灰掉 —— "选中态"不需要额外的状态，它本来就是 layout 的一个函数 */
-    UI_LABEL(.text = "Window layout", .style = desk_style(DESK_STYLE_LABEL_SECONDARY), .font = desk_font(DESK_FONT_CALLOUT));
+    UI_LABEL(.text = "Window layout", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
     UI_HBOX(.gap = UI_SP(DESK_SPACE_XS + 2)) {
-        UI_BUTTON(.text = "Float", .grow = 1, .h = UI_SP(DESK_H_CONTROL), .font = desk_font(DESK_FONT_CALLOUT),
-                  .on_click = on_layout_clicked,
+        UI_BUTTON(.text = "Float", .grow = 1, .h = UI_SP(DESK_H_CONTROL), .on_click = on_layout_clicked,
                   .user_data = (void *)(uintptr_t)DESK_LAYOUT_FLOATING,
                   .disable_if = &desk_wm_layout, .disable_if_eq = DESK_LAYOUT_FLOATING);
-        UI_BUTTON(.text = "Split", .grow = 1, .h = UI_SP(DESK_H_CONTROL), .font = desk_font(DESK_FONT_CALLOUT),
-                  .on_click = on_layout_clicked,
+        UI_BUTTON(.text = "Split", .grow = 1, .h = UI_SP(DESK_H_CONTROL), .on_click = on_layout_clicked,
                   .user_data = (void *)(uintptr_t)DESK_LAYOUT_SPLIT,
                   .disable_if = &desk_wm_layout, .disable_if_eq = DESK_LAYOUT_SPLIT);
-        UI_BUTTON(.text = "Grid", .grow = 1, .h = UI_SP(DESK_H_CONTROL), .font = desk_font(DESK_FONT_CALLOUT),
-                  .on_click = on_layout_clicked,
+        UI_BUTTON(.text = "Grid", .grow = 1, .h = UI_SP(DESK_H_CONTROL), .on_click = on_layout_clicked,
                   .user_data = (void *)(uintptr_t)DESK_LAYOUT_GRID,
                   .disable_if = &desk_wm_layout, .disable_if_eq = DESK_LAYOUT_GRID);
     }
 
     /* 强调色色板。选中的那一格自己会套上环：状态位绑在 desk_accent 上，
      * "谁被选中"是 desk_accent 的函数，不需要额外状态，也不需要一行同步代码 */
-    UI_LABEL(.text = "Accent colour", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-             .font = desk_font(DESK_FONT_CALLOUT));
+    UI_LABEL(.text = "Accent colour", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
     UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .cross_align = LV_FLEX_ALIGN_CENTER) {
         for(int32_t i = 0; i < DESK_ACCENT_COUNT; i++) {
-            lv_obj_t * swatch = NULL;
-            UI_BUTTON(.ref = &swatch, .w = UI_SP(DESK_H_CONTROL_SM),
-                      .h = UI_SP(DESK_H_CONTROL_SM), .pad = UI_ZERO,
+            UI_BUTTON(.w = UI_SP(DESK_H_CONTROL_SM), .h = UI_SP(DESK_H_CONTROL_SM),
+                      .pad = UI_ZERO,
                       .style = desk_style((desk_style_role_t)(DESK_STYLE_SWATCH + i)),
-                      .on_click = on_accent_clicked, .user_data = (void *)(uintptr_t)i);
-            if(swatch) {
-                lv_obj_bind_state_if_eq(swatch, &desk_accent, LV_STATE_USER_1, i);
-                desk_style_add(swatch, DESK_STYLE_SWATCH_SELECTED, LV_STATE_USER_1);
-            }
+                      .on_click = on_accent_clicked, .user_data = (void *)(uintptr_t)i,
+                      .style_on = desk_style(DESK_STYLE_SWATCH_SELECTED),
+                      .style_if = &desk_accent, .style_if_eq = i);
         }
     }
 

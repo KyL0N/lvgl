@@ -1630,12 +1630,49 @@ static void test_theme(void)
     lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_LIGHT);
     pump(60);
 
+    /* ---- 3b. 主题只管外观，不管几何 ----
+     * 交通灯是 12x12 的 lv_button，色板是 20x20 的 lv_button。主题里随手加一个
+     * min_height 就会把它们撑成椭圆，还会顶穿标题栏 —— 这种回归静默且难查，
+     * 所以在这里钉死：控件尺寸由调用点说了算，主题不许插手 */
+    lv_obj_t * tb   = lv_obj_get_child(shell, 0);
+    lv_obj_t * dots = tb ? lv_obj_get_child(tb, 0) : NULL;
+    lv_obj_t * dot  = dots ? lv_obj_get_child(dots, 0) : NULL;
+    lv_obj_update_layout(shell);
+    CHECK(dot != NULL, "traffic light missing");
+    if(dot) {
+        CHECK_INT(lv_obj_get_width(dot), ui_sp(DESK_D_LIGHT));
+        CHECK_INT(lv_obj_get_height(dot), ui_sp(DESK_D_LIGHT));
+    }
+    CHECK_INT(lv_obj_get_height(tb), ui_sp(DESK_H_TITLEBAR));
+
+    /* ---- 3c. 子主题对"任何人新建的控件"都生效，不只是本工程挂过样式的那些 ---- */
+    lv_obj_t * probe_btn = lv_button_create(shell);
+    lv_color_t btn_bg = lv_obj_get_style_bg_color(probe_btn, LV_PART_MAIN);
+    CHECK_INT(lv_color_to_u32(btn_bg) & 0xFFFFFF, desk_color(DESK_COLOR_CONTROL_BG) & 0xFFFFFF);
+    CHECK_INT(lv_obj_get_style_width(probe_btn, LV_PART_SCROLLBAR), ui_sp(5));
+    lv_obj_delete(probe_btn);
+
     CHECK(shell_of(id) == shell, "re-skinning must not rebuild the window");
     CHECK(lv_obj_get_style_bg_color(shell, LV_PART_MAIN).red != bg_before.red ||
           lv_obj_get_style_bg_color(shell, LV_PART_MAIN).blue != bg_before.blue,
           "the live widget must pick up the new appearance");
     CHECK_INT(desk_wm_get(id)->frame.x1, frame_before.x1);   /* 位置没动 */
     CHECK_INT(lv_subject_get_int(&desk_wm_count), 1);
+
+    /* ---- 3d. `.style_on` / `.style_when`：状态决定外观，全在属性里 ----
+     * 交通灯默认灰、聚焦才亮，靠的就是这一对属性。这里验证它真的跟着状态走 */
+    desk_wm_focus(id);
+    pump(30);
+    lv_color_t lit = lv_obj_get_style_bg_color(dot, LV_PART_MAIN);
+    int32_t other = desk_wm_spawn(DESK_APP_MARKETS);   /* 抢走焦点 */
+    pump(260);
+    lv_color_t dim = lv_obj_get_style_bg_color(dot, LV_PART_MAIN);
+    CHECK(lv_color_to_u32(lit) != lv_color_to_u32(dim),
+          ".style_when must swap the style as the subject changes");
+    CHECK_INT(lv_color_to_u32(dim) & 0xFFFFFF, desk_color(DESK_COLOR_LIGHT_INACTIVE) & 0xFFFFFF);
+    CHECK_INT(lv_color_to_u32(lit) & 0xFFFFFF, desk_color(DESK_COLOR_LIGHT_CLOSE) & 0xFFFFFF);
+    desk_wm_close(other);
+    pump(200);
 
     /* ---- 4. 挂在顶层的弹窗也要跟着换 ----
      * lv_obj_report_style_change() 只遍历 display 的 screens[]，

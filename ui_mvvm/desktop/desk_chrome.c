@@ -72,19 +72,14 @@ void desk_chrome_menubar(lv_obj_t * ui_parent)
 
         UI_LABEL(.text = LV_SYMBOL_HOME, .style = desk_style(DESK_STYLE_LABEL));
         /* 焦点换个窗口，这里的名字自己就跟着换 */
-        UI_LABEL(.bind = &focus_title, .style = desk_style(DESK_STYLE_LABEL),
-                 .font = desk_font(DESK_FONT_CALLOUT));
-        UI_LABEL(.text = "File", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-                 .font = desk_font(DESK_FONT_CALLOUT));
-        UI_LABEL(.text = "Window", .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.bind = &focus_title, .style = desk_style(DESK_STYLE_LABEL));
+        UI_LABEL(.text = "File", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
+        UI_LABEL(.text = "Window", .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
 
         UI_SPACER();
 
-        UI_LABEL(.bind = &desk_weather_summary, .style = desk_style(DESK_STYLE_LABEL_SECONDARY),
-                 .font = desk_font(DESK_FONT_CALLOUT));
-        UI_LABEL(.bind = &desk_clock, .style = desk_style(DESK_STYLE_LABEL),
-                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.bind = &desk_weather_summary, .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
+        UI_LABEL(.bind = &desk_clock, .style = desk_style(DESK_STYLE_LABEL));
     }
 
     if(bar) lv_obj_add_event_cb(bar, menubar_deleted_cb, LV_EVENT_DELETE, NULL);

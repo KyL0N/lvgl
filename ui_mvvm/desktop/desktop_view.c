@@ -79,8 +79,7 @@ static UI_COMPONENT(LauncherTile)
                   .h = UI_SP(DESK_D_LAUNCH_ICON), .radius = UI_SP(DESK_RADIUS_TILE),
                   .style = desk_style(DESK_STYLE_DOCK_ICON),
                   .on_click = on_launch_clicked, .user_data = (void *)(uintptr_t)props.app);
-        UI_LABEL(.text = desk_app_name(props.app), .style = desk_style(DESK_STYLE_LABEL),
-                 .font = desk_font(DESK_FONT_CALLOUT));
+        UI_LABEL(.text = desk_app_name(props.app), .style = desk_style(DESK_STYLE_LABEL));
     }
 }
 
