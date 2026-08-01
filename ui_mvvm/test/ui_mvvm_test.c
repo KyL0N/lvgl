@@ -1,0 +1,568 @@
+/**
+ * @file ui_mvvm_test.c
+ * @brief 无显示器的自检程序：在 dummy display 上建树、驱动状态、断言 UI 结果。
+ *
+ * 覆盖：
+ *  - 声明式建树与隐式父指针
+ *  - 数据驱动的文本/进度绑定
+ *  - v-show / v-if / v-for / computed
+ *  - pthread 后台任务 -> 线程安全回调 -> 状态 -> UI
+ */
+
+#include "../ui_mvvm.h"
+#include "../demo/dashboard.h"
+#include "../demo/dashboard_vm.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+/**********************
+ *   TEST FRAMEWORK
+ **********************/
+
+static int checks_run;
+static int checks_failed;
+
+#define CHECK(cond, ...)                                                        \
+    do {                                                                        \
+        checks_run++;                                                           \
+        if(!(cond)) {                                                           \
+            checks_failed++;                                                    \
+            printf("  [FAIL] %s:%d: ", __func__, __LINE__);                     \
+            printf(__VA_ARGS__);                                                \
+            printf("\n");                                                       \
+        }                                                                       \
+    } while(0)
+
+#define CHECK_STR(actual, expected)                                             \
+    do {                                                                        \
+        const char * a_ = (actual);                                             \
+        const char * e_ = (expected);                                           \
+        CHECK(a_ && strcmp(a_, e_) == 0, "expected \"%s\", got \"%s\"", e_, a_ ? a_ : "(null)"); \
+    } while(0)
+
+#define CHECK_INT(actual, expected)                                             \
+    do {                                                                        \
+        long a_ = (long)(actual);                                               \
+        long e_ = (long)(expected);                                             \
+        CHECK(a_ == e_, "expected %ld, got %ld", e_, a_);                       \
+    } while(0)
+
+/**********************
+ *   LVGL BOOTSTRAP
+ **********************/
+
+static uint8_t draw_buf[240 * 40 * 4];
+
+static uint32_t tick_get_cb(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static void flush_cb(lv_display_t * disp, const lv_area_t * area, uint8_t * px_map)
+{
+    LV_UNUSED(area);
+    LV_UNUSED(px_map);
+    lv_display_flush_ready(disp);
+}
+
+/** 跑几轮 LVGL 主循环 */
+static void pump(uint32_t ms)
+{
+    uint32_t end = tick_get_cb() + ms;
+    do {
+        lv_timer_handler();
+        usleep(2000);
+    } while(tick_get_cb() < end);
+}
+
+/**********************
+ *   HELPERS
+ **********************/
+
+static lv_obj_t * fresh_screen(void)
+{
+    lv_obj_t * scr = lv_obj_create(NULL);
+    lv_screen_load(scr);
+    lv_obj_set_style_pad_all(scr, 0, 0);
+    return scr;
+}
+
+/** 递归查找第 n 个 label，用来在"没有句柄"的前提下检查渲染结果 */
+static lv_obj_t * find_label(lv_obj_t * parent, uint32_t * skip)
+{
+    uint32_t cnt = lv_obj_get_child_count(parent);
+    for(uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t * child = lv_obj_get_child(parent, (int32_t)i);
+        if(lv_obj_check_type(child, &lv_label_class)) {
+            if(*skip == 0) return child;
+            (*skip)--;
+        }
+        lv_obj_t * found = find_label(child, skip);
+        if(found) return found;
+    }
+    return NULL;
+}
+
+static const char * nth_label_text(lv_obj_t * root, uint32_t n)
+{
+    uint32_t skip = n;
+    lv_obj_t * label = find_label(root, &skip);
+    return label ? lv_label_get_text(label) : NULL;
+}
+
+/**********************
+ *   TEST CASES
+ **********************/
+
+/* ---- 1. 声明式建树 + 隐式父指针 ---- */
+static void test_declarative_tree(void)
+{
+    printf("test_declarative_tree\n");
+    lv_obj_t * scr = fresh_screen();
+
+    UI_MOUNT(scr) {
+        UI_VBOX(.w = UI_FILL, .h = UI_FILL, .pad = 8, .gap = 4) {
+            UI_LABEL(.text = "a");
+            UI_HBOX(.gap = 4) {
+                UI_LABEL(.text = "b");
+                UI_LABEL(.text = "c");
+            }
+        }
+    }
+
+    lv_obj_t * vbox = lv_obj_get_child(scr, 0);
+    CHECK_INT(lv_obj_get_child_count(scr), 1);
+    CHECK_INT(lv_obj_get_child_count(vbox), 2);          /* label + hbox */
+
+    lv_obj_t * hbox = lv_obj_get_child(vbox, 1);
+    CHECK_INT(lv_obj_get_child_count(hbox), 2);          /* 嵌套层级正确 */
+
+    CHECK_STR(nth_label_text(scr, 0), "a");
+    CHECK_STR(nth_label_text(scr, 1), "b");
+    CHECK_STR(nth_label_text(scr, 2), "c");
+}
+
+/* ---- 2. 数据驱动：状态变化自动刷新 UI，不调用任何 set_text ---- */
+static void test_data_binding(void)
+{
+    printf("test_data_binding\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t temp;
+    lv_subject_init_int(&temp, 21);
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_LABEL(.subject = &temp, .fmt = "%d C");
+            UI_BAR(.subject = &temp, .max = 100, .w = 100, .h = 8);
+        }
+    }
+
+    CHECK_STR(nth_label_text(scr, 0), "21 C");
+
+    lv_subject_set_int(&temp, 35);
+    CHECK_STR(nth_label_text(scr, 0), "35 C");           /* 无需 lv_timer_handler */
+
+    lv_obj_t * bar = lv_obj_get_child(lv_obj_get_child(scr, 0), 1);
+    CHECK_INT(lv_bar_get_value(bar), 35);
+
+    lv_subject_deinit(&temp);
+}
+
+/* ---- 3. v-show：只切 HIDDEN 标志，节点不销毁 ---- */
+static void test_v_show(void)
+{
+    printf("test_v_show\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t mode;
+    lv_subject_init_int(&mode, 0);
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_WITH(UI_LABEL(.text = "only in mode 1")) {
+                UI_SHOW_IF_EQ(&mode, 1);
+            }
+        }
+    }
+
+    lv_obj_t * vbox = lv_obj_get_child(scr, 0);
+    lv_obj_t * label = lv_obj_get_child(vbox, 0);
+
+    CHECK(lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN), "should start hidden");
+
+    lv_subject_set_int(&mode, 1);
+    CHECK(!lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN), "should be visible in mode 1");
+    CHECK_INT(lv_obj_get_child_count(vbox), 1);          /* 节点始终存在 */
+
+    lv_subject_set_int(&mode, 2);
+    CHECK(lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN), "should hide again");
+
+    lv_subject_deinit(&mode);
+}
+
+/* ---- 4. v-if：分支切换才重建 ---- */
+static int then_renders;
+static int else_renders;
+
+static UI_FRAGMENT(then_fragment)
+{
+    then_renders++;
+    UI_LABEL(.text = "THEN");
+}
+
+static UI_FRAGMENT(else_fragment)
+{
+    else_renders++;
+    UI_LABEL(.text = "ELSE");
+}
+
+static void test_v_if(void)
+{
+    printf("test_v_if\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t page;
+    lv_subject_init_int(&page, 0);
+    then_renders = 0;
+    else_renders = 0;
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_IF(.when = &page, .value = 1, .then_render = then_fragment, .else_render = else_fragment);
+        }
+    }
+
+    /* 注册 Observer 时立即回调一次 -> 初始分支已经渲染好 */
+    CHECK_INT(else_renders, 1);
+    CHECK_INT(then_renders, 0);
+    CHECK_STR(nth_label_text(scr, 0), "ELSE");
+
+    lv_subject_set_int(&page, 1);
+    CHECK_INT(then_renders, 1);
+    CHECK_STR(nth_label_text(scr, 0), "THEN");
+
+    /* 值变了但分支没变 -> 不应该重建 */
+    lv_subject_set_int(&page, 5);
+    lv_subject_set_int(&page, 7);
+    CHECK_INT(else_renders, 2);
+    CHECK_INT(then_renders, 1);
+    CHECK_STR(nth_label_text(scr, 0), "ELSE");
+
+    lv_subject_deinit(&page);
+}
+
+/* ---- 5. v-for ---- */
+static const char * const fruit[] = {"apple", "banana", "cherry", "date", "elderberry"};
+static int item_renders;
+
+static UI_ITEM(fruit_item)
+{
+    item_renders++;
+    UI_LABEL(.text = fruit[index]);
+}
+
+static void test_v_for(void)
+{
+    printf("test_v_for\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t count;
+    lv_subject_t inc_count;
+    lv_subject_init_int(&count, 2);
+    lv_subject_init_int(&inc_count, 2);
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_FOR(.count = &count, .item_render = fruit_item);
+            UI_FOR(.count = &inc_count, .item_render = fruit_item, .incremental = 1);
+        }
+    }
+
+    lv_obj_t * vbox = lv_obj_get_child(scr, 0);
+    lv_obj_t * full_mount = lv_obj_get_child(vbox, 0);
+    lv_obj_t * inc_mount  = lv_obj_get_child(vbox, 1);
+
+    CHECK_INT(lv_obj_get_child_count(full_mount), 2);
+    CHECK_INT(lv_obj_get_child_count(inc_mount), 2);
+    CHECK_STR(lv_label_get_text(lv_obj_get_child(full_mount, 0)), "apple");
+    CHECK_STR(lv_label_get_text(lv_obj_get_child(full_mount, 1)), "banana");
+
+    /* 扩容 */
+    item_renders = 0;
+    lv_subject_set_int(&count, 4);
+    CHECK_INT(lv_obj_get_child_count(full_mount), 4);
+    CHECK_INT(item_renders, 4);                          /* 全量重建：4 次 */
+    CHECK_STR(lv_label_get_text(lv_obj_get_child(full_mount, 3)), "date");
+
+    item_renders = 0;
+    lv_subject_set_int(&inc_count, 4);
+    CHECK_INT(lv_obj_get_child_count(inc_mount), 4);
+    CHECK_INT(item_renders, 2);                          /* 增量：只渲染新增的 2 项 */
+
+    /* 缩容 */
+    lv_subject_set_int(&count, 1);
+    lv_subject_set_int(&inc_count, 1);
+    CHECK_INT(lv_obj_get_child_count(full_mount), 1);
+    CHECK_INT(lv_obj_get_child_count(inc_mount), 1);
+    CHECK_STR(lv_label_get_text(lv_obj_get_child(inc_mount, 0)), "apple");
+
+    lv_subject_deinit(&count);
+    lv_subject_deinit(&inc_count);
+}
+
+/* ---- 6. computed ---- */
+static void compute_sum(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud)
+{
+    LV_UNUSED(cnt);
+    LV_UNUSED(ud);
+    lv_subject_set_int(out, ui_src_int(src, 0) + ui_src_int(src, 1));
+}
+
+static void test_computed(void)
+{
+    printf("test_computed\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t a, b, sum;
+    lv_subject_init_int(&a, 2);
+    lv_subject_init_int(&b, 3);
+    lv_subject_init_int(&sum, 0);
+
+    static ui_computed_t computed;
+    UI_COMPUTED(&computed, &sum, compute_sum, &a, &b);
+
+    UI_MOUNT(scr) {
+        UI_LABEL(.subject = &sum, .fmt = "sum=%d");
+    }
+
+    CHECK_INT(lv_subject_get_int(&sum), 5);
+    CHECK_STR(nth_label_text(scr, 0), "sum=5");
+
+    lv_subject_set_int(&a, 10);
+    CHECK_INT(lv_subject_get_int(&sum), 13);
+    CHECK_STR(nth_label_text(scr, 0), "sum=13");         /* 派生状态也能直接绑定 UI */
+
+    lv_subject_set_int(&b, 7);
+    CHECK_INT(lv_subject_get_int(&sum), 17);
+
+    /* 解除订阅后不再重算 */
+    ui_computed_deinit(&computed);
+    lv_subject_set_int(&a, 0);
+    CHECK_INT(lv_subject_get_int(&sum), 17);
+
+    lv_subject_deinit(&a);
+    lv_subject_deinit(&b);
+    lv_subject_deinit(&sum);
+}
+
+/* ---- 7. 异步任务：后台线程 -> 线程安全回调 -> 状态 -> UI ---- */
+static void slow_work(ui_async_task_t * task)
+{
+    /* 这里是工作线程，绝不能碰任何 lv_* API */
+    usleep(60 * 1000);
+    ui_async_set_resultf(task, "hello from worker (%d)", *(int *)ui_async_get_user_data(task));
+}
+
+static void failing_work(ui_async_task_t * task)
+{
+    usleep(20 * 1000);
+    ui_async_fail(task, 42, "boom");
+}
+
+static void test_async(void)
+{
+    printf("test_async\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t state, result;
+    static char buf[128];
+    static char prev_buf[128];
+    lv_subject_init_int(&state, UI_ASYNC_IDLE);
+    lv_subject_init_string(&result, buf, prev_buf, sizeof(buf), "");
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_LABEL(.subject = &result);
+        }
+    }
+
+    static int payload = 7;
+    UI_ASYNC(.work = slow_work, .user_data = &payload, .state = &state, .result_subject = &result);
+
+    /* 启动瞬间就进入 LOADING，界面可以立刻显示加载动画 */
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_LOADING);
+
+    pump(400);
+
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_OK);
+    CHECK_STR(lv_subject_get_string(&result), "hello from worker (7)");
+    CHECK_STR(nth_label_text(scr, 0), "hello from worker (7)");   /* UI 自动同步 */
+
+    /* 失败路径 */
+    UI_ASYNC(.work = failing_work, .state = &state);
+    pump(300);
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_ERROR);
+
+    /* 工作线程直接改状态也要安全 */
+    ui_subject_set_int_async(&state, 99);
+    pump(100);
+    CHECK_INT(lv_subject_get_int(&state), 99);
+
+    lv_subject_deinit(&state);
+    lv_subject_deinit(&result);
+}
+
+/* ---- 8. 并发压力：多个后台线程同时往 UI 线程投递 ---- */
+#define STRESS_THREADS  8
+#define STRESS_POSTS    50
+
+static lv_subject_t stress_counter;
+static int stress_expected;
+
+static void stress_work(ui_async_task_t * task)
+{
+    LV_UNUSED(task);
+    for(int i = 0; i < STRESS_POSTS; i++) {
+        /* 工作线程唯一合法的状态更新方式 */
+        ui_subject_set_int_async(&stress_counter, i);
+        if((i % 7) == 0) usleep(200);
+    }
+}
+
+static void stress_bump(void * user_data)
+{
+    LV_UNUSED(user_data);
+    stress_expected++;
+}
+
+static void test_async_stress(void)
+{
+    printf("test_async_stress\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_init_int(&stress_counter, -1);
+    stress_expected = 0;
+
+    UI_MOUNT(scr) {
+        UI_LABEL(.subject = &stress_counter, .fmt = "%d");
+    }
+
+    for(int t = 0; t < STRESS_THREADS; t++) {
+        UI_ASYNC(.work = stress_work);
+    }
+
+    /* 同时让主线程也投递，覆盖"同线程 post"的路径 */
+    for(int i = 0; i < 10; i++) ui_async_post(stress_bump, NULL);
+
+    pump(1500);
+
+    CHECK_INT(stress_expected, 10);
+    CHECK_INT(lv_subject_get_int(&stress_counter), STRESS_POSTS - 1);
+    CHECK_STR(nth_label_text(scr, 0), "49");
+
+    lv_subject_deinit(&stress_counter);
+}
+
+/* ---- 9. popen() 真实外部命令 ---- */
+static void test_async_shell(void)
+{
+    printf("test_async_shell\n");
+
+    lv_subject_t state, out;
+    static char buf[256];
+    static char prev[256];
+    lv_subject_init_int(&state, UI_ASYNC_IDLE);
+    lv_subject_init_string(&out, buf, prev, sizeof(buf), "");
+
+    ui_async_shell("echo declarative-lvgl", &out, &state);
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_LOADING);
+
+    pump(1500);
+
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_OK);
+    CHECK_STR(lv_subject_get_string(&out), "declarative-lvgl");
+
+    /* 失败命令：退出码非 0 -> ERROR 分支 */
+    ui_async_shell("exit 3", NULL, &state);
+    pump(1500);
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_ERROR);
+
+    lv_subject_deinit(&state);
+    lv_subject_deinit(&out);
+}
+
+/* ---- 10. 完整示例页面 ---- */
+static void test_dashboard_demo(void)
+{
+    printf("test_dashboard_demo\n");
+    lv_obj_t * scr = fresh_screen();
+
+    dashboard_vm_init();
+    dashboard_create(scr);
+
+    /* 计算属性在建 UI 前就有值 */
+    CHECK_STR(lv_subject_get_string(&vm_health), "OK (peak 0%)");
+
+    dashboard_vm_sample(35, 91);
+    CHECK_STR(lv_subject_get_string(&vm_health), "CRITICAL (peak 91%)");
+
+    dashboard_vm_log_add("boot");
+    dashboard_vm_log_add("network up");
+    CHECK_INT(lv_subject_get_int(&vm_log_count), 2);
+
+    /* 切页：v-if 重建整棵子树，旧页面的控件与 Observer 一起消失 */
+    lv_subject_set_int(&vm_page, DASHBOARD_PAGE_SETTINGS);
+    pump(50);
+    lv_subject_set_int(&vm_page, DASHBOARD_PAGE_OVERVIEW);
+    pump(50);
+
+    /* 页面重建后，日志列表按当前条数重新渲染 */
+    dashboard_vm_log_add("reconnected");
+    CHECK_INT(lv_subject_get_int(&vm_log_count), 3);
+
+    /* 状态在视图之外独立存在：整屏销毁后依然可用（句柄解耦的直接体现） */
+    lv_obj_clean(scr);
+    dashboard_vm_sample(10, 10);
+    CHECK_STR(lv_subject_get_string(&vm_health), "OK (peak 10%)");
+
+    dashboard_vm_deinit();
+}
+
+/**********************
+ *      MAIN
+ **********************/
+
+int main(void)
+{
+    lv_init();
+    lv_tick_set_cb(tick_get_cb);
+
+    lv_display_t * disp = lv_display_create(240, 320);
+    lv_display_set_flush_cb(disp, flush_cb);
+    lv_display_set_buffers(disp, draw_buf, NULL, sizeof(draw_buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
+
+    ui_async_init();
+
+    test_declarative_tree();
+    test_data_binding();
+    test_v_show();
+    test_v_if();
+    test_v_for();
+    test_computed();
+    test_async();
+    test_async_stress();
+    test_async_shell();
+    test_dashboard_demo();
+
+    ui_async_deinit();
+
+    printf("\n%d checks, %d failed\n", checks_run, checks_failed);
+    printf(checks_failed == 0 ? "ALL TESTS PASSED\n" : "TESTS FAILED\n");
+    return checks_failed == 0 ? 0 : 1;
+}

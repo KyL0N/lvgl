@@ -1,0 +1,235 @@
+/**
+ * @file ui_widgets.h
+ * @brief 基于 C99 指定初始化器的控件/组件模型。
+ *
+ * 每个控件都有一个 `UI_XxxProps` 结构体；调用宏用复合字面量把参数打包传入，
+ * 效果类似 JSX 的 attribute：
+ *
+ * @code
+ * UI_LABEL(.text = "Hello", .color = UI_RGB(0x8AB4F8), .font = &lv_font_montserrat_14);
+ * UI_BUTTON(.text = "开始", .on_click = start_cb, .grow = 1);
+ * UI_SLIDER(.subject = &volume, .min = 0, .max = 100, .w = UI_FILL);
+ * @endcode
+ *
+ * 未填写的字段会被自动零初始化，各创建函数按"0 = 使用默认值"来解释，
+ * 因此不需要为每个控件维护一份可选参数表。
+ *
+ * 凡是带 `subject` 字段的控件都会用 LVGL 的 Observer 绑定，之后由数据驱动刷新，
+ * 业务代码不需要再持有控件句柄、也不需要手动 `lv_label_set_text()`。
+ */
+
+#ifndef UI_WIDGETS_H
+#define UI_WIDGETS_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*********************
+ *      INCLUDES
+ *********************/
+
+#include "ui_declarative.h"
+
+/**********************
+ *      TYPEDEFS
+ **********************/
+
+/** 文本标签 */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      text;        /**< 静态文本 */
+    lv_subject_t *    subject;     /**< 绑定的状态；非空时文本由状态驱动 */
+    const char *      fmt;         /**< 配合 subject 的格式串，NULL 时按类型自动选择 */
+    ui_color_t        color;       /**< 文本颜色（等价于 text_color） */
+    lv_label_long_mode_t long_mode;
+    lv_text_align_t   text_align;
+} UI_LabelProps;
+
+/** 按钮。可以直接携带"点击后要做什么"，从而省掉大部分事件回调 */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      text;
+    lv_subject_t *    text_subject;  /**< 文本由状态驱动 */
+    const char *      text_fmt;
+    lv_event_cb_t     on_click;
+    void *            user_data;
+    uint8_t           checkable;
+    lv_subject_t *    checked;       /**< 双向绑定 checked 状态 */
+    lv_subject_t *    click_toggle;  /**< 点击时把该 int 状态在 0/1 之间翻转 */
+    lv_subject_t *    click_set;     /**< 点击时把该 int 状态设为 click_value */
+    int32_t           click_value;
+    lv_subject_t *    click_inc;     /**< 点击时给该 int 状态加上 click_step */
+    int32_t           click_step;
+} UI_ButtonProps;
+
+/** 滑杆 */
+typedef struct {
+    UI_COMMON_FIELDS
+    lv_subject_t *    subject;   /**< 双向绑定 */
+    int32_t           min;
+    int32_t           max;       /**< 0 表示沿用 LVGL 默认的 0..100 */
+    lv_slider_mode_t  mode;
+} UI_SliderProps;
+
+/** 进度条 */
+typedef struct {
+    UI_COMMON_FIELDS
+    lv_subject_t *    subject;
+    int32_t           min;
+    int32_t           max;
+    uint8_t           animate;
+    ui_color_t        indicator; /**< 指示器颜色 */
+} UI_BarProps;
+
+/** 开关 */
+typedef struct {
+    UI_COMMON_FIELDS
+    lv_subject_t *    subject;   /**< 双向绑定 checked 状态 */
+} UI_SwitchProps;
+
+/** 复选框 */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      text;
+    lv_subject_t *    subject;
+} UI_CheckboxProps;
+
+/** 圆弧 */
+typedef struct {
+    UI_COMMON_FIELDS
+    lv_subject_t *    subject;
+    int32_t           min;
+    int32_t           max;
+    lv_arc_mode_t     mode;
+    ui_color_t        indicator;
+} UI_ArcProps;
+
+/** 下拉框 / 滚轮 */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      options;   /**< "A\nB\nC" */
+    lv_subject_t *    subject;   /**< 双向绑定选中项索引 */
+} UI_DropdownProps;
+
+typedef UI_DropdownProps UI_RollerProps;
+
+/** 图片 */
+typedef struct {
+    UI_COMMON_FIELDS
+    const void *      src;
+    lv_subject_t *    subject;   /**< 指针型状态，值即图片源 */
+} UI_ImageProps;
+
+/** 加载动画 */
+typedef struct {
+    UI_COMMON_FIELDS
+    uint32_t          period;    /**< 动画周期 ms，0 = 1000 */
+    uint32_t          arc_length;/**< 圆弧角度，0 = 60 */
+} UI_SpinnerProps;
+
+/** 文本输入框 */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      text;
+    const char *      placeholder;
+    lv_subject_t *    subject;      /**< 字符串状态，输入时回写、状态变化时刷新 */
+    uint8_t           one_line;
+    uint8_t           password;
+    uint32_t          max_length;
+} UI_TextareaProps;
+
+/** 弹性空白，用于把 flex 子项推到两端 */
+typedef struct {
+    UI_COMMON_FIELDS
+    int32_t           size;      /**< 固定尺寸；为 0 且 grow 也为 0 时默认 grow = 1 */
+} UI_SpacerProps;
+
+/*--------------------------------
+ * 组合型组件（容器）
+ *--------------------------------*/
+
+/** 卡片：标题 + 内容区。内容区就是 `UI_CARD(){ ... }` 块里的 `_cont` */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      title;
+    lv_subject_t *    title_subject;
+    const char *      title_fmt;
+    ui_color_t        title_color;
+    const lv_font_t * title_font;
+} UI_CardProps;
+
+/** 标题栏：左侧返回按钮 + 标题 + 右侧插槽（块内容渲染到右侧） */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      title;
+    lv_subject_t *    title_subject;
+    const char *      title_fmt;
+    const char *      back_text;   /**< NULL 表示不显示返回按钮 */
+    lv_event_cb_t     on_back;
+    void *            user_data;
+} UI_TitleBarProps;
+
+/** 列表行：左侧文字 + 右侧值（值可绑定状态） */
+typedef struct {
+    UI_COMMON_FIELDS
+    const char *      label;
+    const char *      value;
+    lv_subject_t *    value_subject;
+    const char *      value_fmt;
+    ui_color_t        value_color;
+    lv_event_cb_t     on_click;
+    void *            user_data;
+} UI_RowProps;
+
+/**********************
+ * GLOBAL PROTOTYPES
+ **********************/
+
+lv_obj_t * ui_label_create(lv_obj_t * parent, const UI_LabelProps * p);
+lv_obj_t * ui_button_create(lv_obj_t * parent, const UI_ButtonProps * p);
+lv_obj_t * ui_slider_create(lv_obj_t * parent, const UI_SliderProps * p);
+lv_obj_t * ui_bar_create(lv_obj_t * parent, const UI_BarProps * p);
+lv_obj_t * ui_switch_create(lv_obj_t * parent, const UI_SwitchProps * p);
+lv_obj_t * ui_checkbox_create(lv_obj_t * parent, const UI_CheckboxProps * p);
+lv_obj_t * ui_arc_create(lv_obj_t * parent, const UI_ArcProps * p);
+lv_obj_t * ui_dropdown_create(lv_obj_t * parent, const UI_DropdownProps * p);
+lv_obj_t * ui_roller_create(lv_obj_t * parent, const UI_RollerProps * p);
+lv_obj_t * ui_image_create(lv_obj_t * parent, const UI_ImageProps * p);
+lv_obj_t * ui_spinner_create(lv_obj_t * parent, const UI_SpinnerProps * p);
+lv_obj_t * ui_textarea_create(lv_obj_t * parent, const UI_TextareaProps * p);
+lv_obj_t * ui_spacer_create(lv_obj_t * parent, const UI_SpacerProps * p);
+
+lv_obj_t * ui_card_create(lv_obj_t * parent, const UI_CardProps * p);
+lv_obj_t * ui_titlebar_create(lv_obj_t * parent, const UI_TitleBarProps * p);
+lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p);
+
+/**********************
+ *      MACROS
+ **********************/
+
+/* 叶子控件：表达式宏，返回控件句柄（通常直接当语句用，忽略返回值） */
+#define UI_LABEL(...)     ui_label_create(_cont,    &UI_PROPS_OF(UI_LabelProps, __VA_ARGS__))
+#define UI_BUTTON(...)    ui_button_create(_cont,   &UI_PROPS_OF(UI_ButtonProps, __VA_ARGS__))
+#define UI_SLIDER(...)    ui_slider_create(_cont,   &UI_PROPS_OF(UI_SliderProps, __VA_ARGS__))
+#define UI_BAR(...)       ui_bar_create(_cont,      &UI_PROPS_OF(UI_BarProps, __VA_ARGS__))
+#define UI_SWITCH(...)    ui_switch_create(_cont,   &UI_PROPS_OF(UI_SwitchProps, __VA_ARGS__))
+#define UI_CHECKBOX(...)  ui_checkbox_create(_cont, &UI_PROPS_OF(UI_CheckboxProps, __VA_ARGS__))
+#define UI_ARC(...)       ui_arc_create(_cont,      &UI_PROPS_OF(UI_ArcProps, __VA_ARGS__))
+#define UI_DROPDOWN(...)  ui_dropdown_create(_cont, &UI_PROPS_OF(UI_DropdownProps, __VA_ARGS__))
+#define UI_ROLLER(...)    ui_roller_create(_cont,   &UI_PROPS_OF(UI_RollerProps, __VA_ARGS__))
+#define UI_IMAGE(...)     ui_image_create(_cont,    &UI_PROPS_OF(UI_ImageProps, __VA_ARGS__))
+#define UI_SPINNER(...)   ui_spinner_create(_cont,  &UI_PROPS_OF(UI_SpinnerProps, __VA_ARGS__))
+#define UI_TEXTAREA(...)  ui_textarea_create(_cont, &UI_PROPS_OF(UI_TextareaProps, __VA_ARGS__))
+#define UI_SPACER(...)    ui_spacer_create(_cont,   &UI_PROPS_OF(UI_SpacerProps, __VA_ARGS__))
+#define UI_ROW(...)       ui_row_create(_cont,      &UI_PROPS_OF(UI_RowProps, __VA_ARGS__))
+
+/* 容器型组件：后面跟 `{ ... }`，块内的 `_cont` 是它们的内容区 */
+#define UI_CARD(...)      UI_WITH(ui_card_create(_cont,     &UI_PROPS_OF(UI_CardProps, __VA_ARGS__)))
+#define UI_TITLEBAR(...)  UI_WITH(ui_titlebar_create(_cont, &UI_PROPS_OF(UI_TitleBarProps, __VA_ARGS__)))
+
+#ifdef __cplusplus
+} /*extern "C"*/
+#endif
+
+#endif /*UI_WIDGETS_H*/

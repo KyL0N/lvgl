@@ -1,0 +1,357 @@
+# ui_mvvm —— 在 LVGL 上做响应式 UI 与 MVVM
+
+一套构建在 **LVGL 9 Observer** 之上的声明式 / 响应式 UI 层。目标是把这样的代码：
+
+```c
+/* 流水线式：句柄满天飞，刷新靠手动 */
+lv_obj_t * card = lv_obj_create(parent);
+lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+lv_obj_t * title = lv_label_create(card);
+lv_label_set_text(title, "CPU");
+lv_obj_t * value = lv_label_create(card);        /* 必须存起来 */
+lv_obj_align(value, LV_ALIGN_TOP_RIGHT, 0, 0);
+...
+/* 控制器里某处 */
+void on_cpu_changed(int v) {
+    lv_label_set_text_fmt(g_ui.cpu_value, "%d%%", v);   /* 手动同步，句柄可能已悬空 */
+    lv_bar_set_value(g_ui.cpu_bar, v, LV_ANIM_ON);
+}
+```
+
+变成这样：
+
+```c
+/* 声明式：结构即缩进，刷新由状态驱动 */
+UI_CARD(.title = "CPU") {
+    UI_LABEL(.subject = &vm_cpu, .fmt = "%d%%");
+    UI_BAR(.subject = &vm_cpu, .max = 100, .w = UI_FILL);
+}
+/* 没有控制器，没有句柄。lv_subject_set_int(&vm_cpu, 42) 就是全部 */
+```
+
+这是一个**纯 add-on 层**：不修改 LVGL 一行代码，四个头文件加四个 `.c` 拷进工程即可用。
+
+## 目录
+
+- [快速开始](#快速开始)
+- [四大模块](#四大模块)
+- [MVVM 分层](#mvvm-分层)
+- [实测结论](#实测结论)
+- [权衡与局限](#权衡与局限)
+- [落地路线](#落地路线)
+- [API 速查](#api-速查)
+
+## 快速开始
+
+```bash
+# 在 LVGL 仓库根目录
+cmake -S ui_mvvm -B build/ui_mvvm
+cmake --build build/ui_mvvm -j
+./build/ui_mvvm/ui_mvvm_test        # 无显示器的自检程序
+```
+
+集成进已有工程：把 `ui_mvvm/*.c` 加进源文件列表，`ui_mvvm/` 加进 include 路径，然后
+`#include "ui_mvvm.h"`。前置要求只有 `LV_USE_OBSERVER 1`（LVGL 9.x 默认开启）与
+`LV_USE_FLEX 1`。
+
+```
+ui_mvvm/
+├── ui_declarative.h/.c    ① 声明式 DSL 与父子树挂载
+├── ui_widgets.h/.c        ② C99 指定初始化器组件模型
+├── ui_reactive.h/.c       ③ 响应式控制指令集（v-show / v-if / v-for / computed）
+├── ui_linux_async.h/.c    ④ 多线程异步支持
+├── ui_mvvm.h              总入口
+├── demo/                  完整 MVVM 示例（Model / ViewModel / View 三个文件）
+└── test/ui_mvvm_test.c    无显示器自检（57 项断言）
+```
+
+## 四大模块
+
+### ① 声明式 DSL（`ui_declarative.h`）
+
+核心只有一个宏：
+
+```c
+#define UI_WITH(create_expr)                                       \
+    for(lv_obj_t * UI__UNIQ(_ui_self_) = (create_expr),            \
+        * _cont = UI__UNIQ(_ui_self_);                             \
+        _cont != NULL;                                             \
+        _cont = NULL)
+```
+
+它做三件事：开一个块作用域、在其中声明新的 `_cont`、让循环体恰好执行一次。
+内层宏展开时引用到的 `_cont` 自然是最近一层容器 —— **隐式父指针来自 C 的词法作用域，
+不需要任何运行时的父指针栈**。
+
+关键细节是求值顺序：`create_expr` 写在 `_ui_self_` 的初始化式里，此时新的 `_cont`
+**还没有进入作用域**（C99 6.2.1p7：标识符的作用域始于其声明符结束之后），所以它读到的
+仍是外层容器。如果直接写 `lv_obj_t * _cont = f(_cont)`，读到的就是未初始化的新变量了。
+
+> **一个与原始设想不同的发现**：这套 DSL **不需要** GCC 的语句块表达式 `({ ... })`。
+> 上面用到的全部是 C99 标准特性（for 语句内声明变量、复合字面量、指定初始化器），
+> 因此 GCC / Clang / ARM Compiler 6 / IAR，乃至开了 `/Zc:preprocessor` 的 MSVC 都能用。
+> 语句块表达式只在可选的 `UI_NEW()`（需要"表达式的值"时）里出现。
+
+```c
+UI_SCREEN(lv_screen_active()) {
+    UI_VBOX(.pad = 16, .gap = 8, .h = UI_FILL) {
+        UI_LABEL(.text = "Settings");
+        UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
+            UI_LABEL(.text = "Brightness", .grow = 1);
+            UI_SLIDER(.subject = &vm_brightness, .max = 100, .w = 160);
+        }
+    }
+}
+```
+
+容器默认是"视觉透明"的纯布局盒子（无背景、无边框、无内边距、不滚动），
+和 CSS flexbox 里的 `<div>` 一样，嵌套多少层都不会有视觉噪声。
+
+### ② 组件模型（`ui_widgets.h`）
+
+每个控件对应一个 `UI_XxxProps` 结构体，调用宏用复合字面量打包传参：
+
+```c
+UI_BUTTON(.text = "Start", .on_click = start_cb, .grow = 1, .bg = UI_RGB(0x2D6BE8));
+```
+
+未填写的字段自动为 0/NULL，创建函数按 **"0 = 用默认值"** 解释，所以不用为每个控件
+维护一张可选参数表，加字段也不会破坏已有调用点。
+
+两个约定需要知道：
+
+- **强制 0**：既然 0 表示"不设置"，需要把内边距真正设成 0 时写 `.pad = UI_ZERO`。
+- **颜色**：`ui_color_t` 的高 8 位是不透明度，`0` 表示未设置。用 `UI_RGB(0x8AB4F8)`
+  或 `UI_ARGB(0x80, 0x00FF00)` 构造，这样纯黑 `UI_RGB(0x000000)` 也能和"未设置"区分开。
+
+自定义组件像这样声明和调用：
+
+```c
+UI_PROPS(StatCard) {
+    const char *   title;
+    lv_subject_t * value;
+    ui_color_t     accent;
+};
+
+static UI_COMPONENT(StatCard) {           /* 函数体里可以直接用 _cont 和 props */
+    UI_CARD(.title = props.title, .grow = 1) {
+        UI_LABEL(.subject = props.value, .fmt = "%d", .color = props.accent);
+        UI_BAR(.subject = props.value, .max = 100, .w = UI_FILL, .h = 6);
+    }
+}
+
+/* 调用点：父容器由 _cont 隐式传入 */
+UI_USE(StatCard, .title = "CPU", .value = &vm_cpu, .accent = UI_RGB(0x8AB4F8));
+```
+
+> **实现注记**：属性结构体的第一个成员是占位用的 `ui_reserved_`，`UI_PROPS_OF()` 会先给
+> 它赋值。这是为了让 `UI_VBOX()`（一个属性都不传）也合法 —— ISO C 不允许空的 `{}`。
+> 常见的 `{0, __VA_ARGS__}` 写法会和用户的第一个属性撞车，在 `-Wextra` 下触发
+> `-Woverride-init`；用占位成员就没有这个问题，也不需要 GNU 的 `, ##__VA_ARGS__`。
+
+### ③ 响应式指令（`ui_reactive.h`）
+
+先说清楚**哪些是 LVGL 已经有的**：`lv_obj_bind_flag_if_eq()`、`lv_obj_bind_state_if_*()`、
+`lv_label_bind_text()`、`lv_slider_bind_value()`、`lv_obj_add_subject_toggle_event()` ……
+所以 `v-show` 和双向绑定**不需要任何新的运行时**，本模块只是加了一层语义化的宏。
+真正补上的是 `v-if`、`v-for` 和计算属性。
+
+| 指令 | 行为 | 开销 |
+|---|---|---|
+| `UI_SHOW_IF_EQ(subj, v)` | 切换 `LV_OBJ_FLAG_HIDDEN`，节点常驻 | 最低 |
+| `UI_IF(...)` | **分支切换时**清空挂载点并重建子树 | 一次重建 |
+| `UI_FOR(...)` | 监听数量状态，批量渲染子项 | 全量或增量 |
+| `UI_COMPUTED(...)` | 监听多个源状态，自动写派生状态 | 一次回调 |
+| `UI_WATCH(subj, cb, ud)` | 副作用，生命周期跟随所在控件 | — |
+
+```c
+/* v-show：只切显示，节点不销毁 */
+UI_WITH(UI_LABEL(.text = "press to start")) {
+    UI_SHOW_IF_EQ(&vm_state, STATE_IDLE);
+}
+
+/* v-if：三种状态各自一棵子树 */
+UI_IF(.when = &vm_state, .value = STATE_LOADING, .then_render = loading_fragment);
+UI_IF(.when = &vm_state, .value = STATE_OK,      .then_render = result_fragment);
+
+/* v-for：只需要维护"条数" */
+UI_FOR(.count = &vm_log_count, .item_render = log_item, .incremental = 1);
+
+/* computed：health = f(cpu, mem) */
+UI_COMPUTED(&health_handle, &vm_health, compute_health, &vm_cpu, &vm_mem);
+```
+
+三个设计点值得说明：
+
+1. **`UI_IF` 只在分支真正切换时重建。** 监听 `vm_state` 从 `5` 变到 `7`，如果两者都不等于
+   参考值，子树不动。否则每次数值变化都会重建整棵子树，代价是不可接受的。
+2. **`UI_FOR` 默认全量重建，可选增量。** 全量重建语义最简单（数据怎么变都不会残留旧内容）；
+   `.incremental = 1` 时只处理差量，但要求每个 item 只创建一个顶层子节点、且列表只在
+   尾部追加/弹出。中间插删仍应使用默认模式。
+3. **计算属性不用 `lv_subject_init_group()`。** group subject 会在每个源状态上注册指向
+   自己的内部 Observer，而这些 Observer **无法通过公开 API 摘除**，`deinit` 时会留下悬挂订阅。
+   所以 `ui_computed_t` 直接给每个源挂自己的 Observer，`ui_computed_deinit()` 能干净地解除。
+
+另外，LVGL 的 `lv_subject_add_observer_obj()` **在注册时就会回调一次**，
+所以 `UI_IF` / `UI_FOR` 在建树过程中就渲染好了初始状态，不需要额外的"首次渲染"步骤。
+
+### ④ 异步支持（`ui_linux_async.h`）
+
+```c
+static void fetch_work(ui_async_task_t * task) {     /* 工作线程 */
+    char * json = http_get("https://api.example.com/status");
+    if(json == NULL) { ui_async_fail(task, -1, "network error"); return; }
+    ui_async_set_result(task, json);
+    free(json);
+}
+
+/* 点击处理里 */
+UI_ASYNC(.work = fetch_work, .state = &vm_net_state, .result_subject = &vm_net_result);
+```
+
+`ui_async_run()` 在返回前就把 `state` 置为 `UI_ASYNC_LOADING`，界面立刻显示加载动画；
+任务结束后结果写入 `result_subject`、`state` 变成 `UI_ASYNC_OK` / `UI_ASYNC_ERROR`，
+界面用 `UI_IF` 自动切换。整个链路上没有一个控件句柄。
+
+> **一处必须纠正的常见做法**：不能在工作线程里直接调 `lv_async_call()`。
+> 它内部会执行 `lv_malloc()` 和 `lv_timer_create()`，两者都会动 LVGL 的全局状态，
+> 本身不是线程安全的 —— 只有在应用严格用 `lv_lock()/lv_unlock()` 包住
+> `lv_timer_handler()`、且 `LV_USE_OS != LV_OS_NONE` 时才成立。
+>
+> 本模块的做法是：用一把自己的 pthread 互斥锁保护一条消息链表，再由一个 LVGL 定时器
+> 在 UI 线程里排空它。工作线程只碰这把锁和 libc 的 `malloc`，因此**不依赖任何
+> LVGL 配置或应用的加锁纪律**。自检程序就是在 `LV_USE_OS = LV_OS_NONE` 下跑通的。
+> 如果你的工程已经遵守了加锁约定，`#define UI_ASYNC_USE_LV_ASYNC_CALL 1` 可切回原生实现。
+
+工作线程里可以安全调用的只有这几个：`ui_async_set_result()` / `ui_async_set_resultf()` /
+`ui_async_fail()` / `ui_async_is_cancelled()`，以及 `ui_async_post()`、
+`ui_subject_set_int_async()`、`ui_subject_copy_string_async()`。
+
+跨线程共享的内存一律用 libc 的 `malloc`，不用 `lv_malloc` —— LVGL 的堆只保证在 UI 线程里安全。
+
+**移植到 RTOS**：只有线程创建这一步是 pthread 特有的，用
+`ui_async_set_thread_spawn()` 换成 `xTaskCreate()` / `rt_thread_create()` 即可，
+队列与定时器部分不用改。裸机场景可以不建线程，在主循环里分片执行任务后调用
+`ui_async_post()` 投递结果，语义完全一致。
+
+## MVVM 分层
+
+```
+Model         纯数据与业务逻辑，不认识 LVGL
+   │            回调 / 轮询 / 后台线程
+ViewModel     一组 lv_subject_t + 若干 command 函数
+   │            lv_observer 绑定（单向数据流）；控件事件反向写状态
+View          只有声明式的宏，不保存任何 lv_obj_t*
+```
+
+`demo/` 目录是一个完整例子：
+
+- `dashboard_vm.h/.c` —— ViewModel。所有界面能看到的东西都在这里，以 `lv_subject_t`
+  形式暴露；`dashboard_vm_probe()` 之类是 command。
+- `dashboard_view.c` —— View。**整个文件没有一个 `lv_obj_t *` 变量，也没有一次 `set_text`。**
+- 交互直接写状态：`UI_BUTTON(.click_set = &vm_page, .click_value = PAGE_SETTINGS)`、
+  `UI_SWITCH(.subject = &vm_wifi)`，因此没有"控制器"这一层。
+
+句柄解耦的收益在自检的 `test_dashboard_demo` 里能直接看到：整屏 `lv_obj_clean()`
+销毁之后，ViewModel 的状态照常可读可写，不会有任何悬空指针 —— 因为 View 从来没有持有过什么。
+
+## 实测结论
+
+`test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
+**57 项断言**覆盖建树、绑定、四个指令、异步全链路和示例页面。三种构建都通过：
+
+| 构建 | 结果 |
+|---|---|
+| `-Wall -Wextra` | 0 warning、0 error |
+| ASan + UBSan + LeakSan | 57/57 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 57/57 通过，无数据竞争 |
+
+TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
+同时主线程也在投递，用来确认队列在真实竞争下是干净的。
+
+自检里几条有意义的断言：
+
+- `UI_IF` 在监听值从 `5` 变到 `7`（分支未变）时，渲染回调计数保持不变 —— 确认没有多余重建。
+- `UI_FOR` 从 2 项扩到 4 项：全量模式渲染 4 次，增量模式只渲染 2 次。
+- `lv_subject_set_int()` 之后，标签文本**立即**是新值，不需要等 `lv_timer_handler()`。
+- `ui_async_shell("echo declarative-lvgl", ...)` 走通了 `popen` → 后台线程 → 队列 →
+  字符串状态 → 标签的完整链路。
+
+## 权衡与局限
+
+诚实地列出来，其中几条与最初的设想有出入：
+
+1. **依赖变量遮蔽，会触发 `-Wshadow`。** 嵌套容器必须重新声明 `_cont`，这正是隐式父指针的
+   来源。`ui_declarative.h` 默认在包含它的翻译单元里关掉该告警（`#define UI_KEEP_SHADOW_WARNING 1`
+   可保留）。其余的内部变量都用 `__LINE__` 生成唯一名字，不会额外遮蔽。
+2. **编译器依赖比预想的低。** 需要 C99（复合字面量 + 指定初始化器 + for 内声明），
+   不需要 GCC 语句块表达式。真正受限的是 C++ —— C++ 没有指定初始化器（C++20 才部分支持，
+   且不允许乱序），所以 View 层要写在 `.c` 文件里。
+3. **`.h` 属性结构体会有一个占位成员。** 见上文 `ui_reserved_`，为了支持零参数调用。
+4. **`0 = 未设置` 的约定有边界情况。** 需要真 0 时用 `UI_ZERO`；这是用一点点约定换取
+   "加字段不破坏调用点"的可扩展性。
+5. **高频数据不要用 `UI_IF` / `UI_FOR`。** 100 Hz 的传感器流应当让控件直接绑定状态
+   （`UI_LABEL(.subject = ...)`），或者用 `UI_SHOW_IF_EQ` 切显示。频繁增删节点会带来
+   布局重算与重绘开销。`UI_FOR` 的 `.incremental` 和 `.max_items` 是给中等频率列表用的缓冲手段。
+6. **`UI_FOR` 没有 key 机制。** 无法像前端框架那样做最小化 diff。中间插删请用全量模式。
+7. **`ui_computed_t` 必须与被观察状态同生命周期**（通常放静态/全局变量），
+   否则源状态通知时会访问已释放的句柄。
+8. **调试体验有代价。** 宏展开后的断点位置、编译错误信息都不如手写代码直观。
+   属性名写错时的报错是"结构体没有该成员"，通常还算好定位。
+
+## 落地路线
+
+1. **基建引入** —— 把 `ui_mvvm/` 拷进工程的 UI 基础设施层，先跑通自检程序。新旧写法可以
+   在同一个屏幕里共存：`UI_MOUNT(existing_obj) { ... }` 就能在任意已有控件下开一棵声明式子树。
+2. **局部试点** —— 挑一个中等复杂度的页面（设置页、诊断页）做响应式重构，重点验证
+   数据流是否真的能把控制器代码清零。
+3. **组件库建立** —— 把项目里高频复用的结构（卡片、标题栏、列表行、状态徽标）封装成
+   `UI_COMPONENT`。`ui_widgets.h` 里的 `UI_CARD` / `UI_TITLEBAR` / `UI_ROW` 可以直接当模板改。
+4. **全面推行** —— 新页面一律声明式，旧页面按需迁移。ViewModel 先行是个好策略：
+   即使 View 还是老写法，把状态收敛到 `lv_subject_t` 也已经消掉了大半的句柄同步代码。
+
+## API 速查
+
+### 容器与布局
+
+| 宏 | 说明 |
+|---|---|
+| `UI_SCREEN(scr) { }` / `UI_MOUNT(obj) { }` | 以已有控件为根开一棵树 |
+| `UI_VBOX(...) { }` / `UI_HBOX(...) { }` | 垂直 / 水平 Flex 容器 |
+| `UI_BOX(...) { }` | 自由定位容器 |
+| `UI_WITH(expr) { }` | 把 `_cont` 绑到任意表达式的结果（给叶子控件挂指令） |
+| `UI_SELF` / `UI_KEEP(var)` | 逃生舱：取出当前控件句柄 |
+
+### 控件
+
+`UI_LABEL` `UI_BUTTON` `UI_SLIDER` `UI_BAR` `UI_SWITCH` `UI_CHECKBOX` `UI_ARC`
+`UI_DROPDOWN` `UI_ROLLER` `UI_IMAGE` `UI_SPINNER` `UI_TEXTAREA` `UI_SPACER` `UI_ROW`
+（叶子，表达式）；`UI_CARD` `UI_TITLEBAR`（容器，后跟 `{ }`）。
+
+公共属性：`.w .h .x .y .align .grow .pad .gap .radius .border_w .bg .border .text_color
+.font .style .hidden .transparent .clickable .no_scroll .show_if/.show_if_eq
+.enable_if/.enable_if_eq .ref .init/.init_ud`
+
+### 组件与片段
+
+| 宏 | 说明 |
+|---|---|
+| `UI_PROPS(Name) { ... };` | 声明组件属性结构体 |
+| `static UI_COMPONENT(Name) { }` | 定义组件（体内可用 `_cont` 与 `props`） |
+| `UI_USE(Name, .a = 1)` | 调用组件 |
+| `static UI_FRAGMENT(name) { }` | 定义可被 `UI_IF` 重建的片段（体内可用 `_cont`、`ui_ctx`） |
+| `static UI_ITEM(name) { }` | 定义 `UI_FOR` 的单项渲染（体内可用 `index`、`ui_ctx`） |
+
+### 响应式
+
+`UI_SHOW_IF_EQ/NE/GT/GE/LT/LE` `UI_HIDE_IF_EQ` `UI_ENABLE_IF_EQ` `UI_DISABLE_IF_EQ`
+`UI_STATE_IF_EQ` `UI_FLAG_IF_EQ` `UI_BIND_TEXT` `UI_BIND_CHECKED` `UI_BIND_STYLE`
+`UI_IF` `UI_FOR` `UI_WATCH` `UI_COMPUTED` / `UI_COMPUTED_2` / `UI_COMPUTED_3`
+
+### 异步
+
+`UI_ASYNC(...)` `ui_async_run` `ui_async_cancel` `ui_async_shell` `ui_async_post`
+`ui_subject_set_int_async` `ui_subject_copy_string_async`
+`ui_async_set_result(f)` `ui_async_fail` `ui_async_is_cancelled`
+`ui_async_get_result/status/error/user_data` `ui_async_set_thread_spawn`
