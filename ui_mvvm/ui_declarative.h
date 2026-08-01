@@ -118,9 +118,13 @@ typedef void (*ui_init_cb_t)(lv_obj_t * obj, void * user_data);
     uint8_t             transparent;  /**< 强制背景全透明（bg_opa = 0） */                    \
     uint8_t             clickable;    /**< 强制可点击 */                                      \
     uint8_t             no_scroll;    /**< 禁止滚动 */                                        \
-    lv_subject_t *      show_if;      /**< v-show：等于 show_if_eq 时显示，否则隐藏 */         \
+    /** v-show：状态**等于** show_if_eq 时显示，否则隐藏。                                     \
+     *  注意 show_if_eq 不填就是 0，也就是"状态为 0 时才显示"。                                \
+     *  想表达"为真时显示"必须写成 `.show_if = &s, .show_if_eq = 1`。 */                       \
+    lv_subject_t *      show_if;                                                           \
     int32_t             show_if_eq;                                                        \
-    lv_subject_t *      enable_if;    /**< 等于 enable_if_eq 时可用，否则置 DISABLED */       \
+    /** 等于 enable_if_eq 时可用，否则置 DISABLED。同样注意默认值是 0 */                        \
+    lv_subject_t *      enable_if;                                                         \
     int32_t             enable_if_eq;                                                      \
     lv_obj_t **         ref;          /**< 逃生舱：把句柄写回给调用方 */                       \
     ui_init_cb_t        init;         /**< 创建后回调 */                                      \
@@ -208,6 +212,18 @@ void ui_make_transparent(lv_obj_t * obj);
  * `create_expr` 在 `UI__UNIQ(_ui_self_)` 的初始化式中求值，此时新的 `_cont`
  * 尚未声明（C99 6.2.1p7：标识符的作用域始于其声明符结束之后），因此其中的
  * `_cont` 仍然指向外层容器 —— 这正是隐式父指针的来源。
+ *
+ * @warning 容器宏底层是一个 `for`，所以在 DSL 块里写 `break` / `continue`
+ *          只会跳出这个块，**不会**作用到外层的真实循环上：
+ *
+ *              for(int i = 0; i < n; i++) {
+ *                  UI_VBOX() {
+ *                      if(done) break;      // 只结束了 UI_VBOX 块，外层 for 继续
+ *                  }
+ *              }
+ *
+ *          需要跳出外层循环时，把条件提到 DSL 块外面，或者用 `goto`。
+ *          `return` 不受影响，可以正常从函数返回。
  */
 #define UI_WITH(create_expr)                                                        \
     for(lv_obj_t * UI__UNIQ(_ui_self_) = (create_expr),                             \

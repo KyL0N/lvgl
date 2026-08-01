@@ -208,6 +208,80 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p);
  *      MACROS
  **********************/
 
+/*--------------------------------------------------------------------------
+ * 自定义控件模板
+ *
+ * 把一个 LVGL 控件（或一组控件的组合）接入 DSL 需要三样东西：属性结构体、
+ * 创建函数、调用宏。下面四个宏把这三样的样板代码压到最少，
+ * 而且完全在使用者自己的文件里完成 —— 不需要改本层的任何代码。
+ *
+ *   // 1. 属性：公共属性自动带上，额外字段用可变参数写（分号分隔，可以有逗号）
+ *   UI_WIDGET_PROPS(Gauge,
+ *       lv_subject_t * subject;
+ *       int32_t        min, max;
+ *       ui_color_t     indicator;
+ *   );
+ *
+ *   // 2. 创建函数：函数体里可用 `parent` 和 `props`
+ *   static UI_WIDGET_CREATE(Gauge)
+ *   {
+ *       lv_obj_t * obj = lv_arc_create(parent);
+ *       lv_arc_set_range(obj, props->min, props->max ? props->max : 100);
+ *       if(props->subject) lv_arc_bind_value(obj, props->subject);
+ *       UI_WIDGET_RETURN(obj);          // 套用公共属性并返回
+ *   }
+ *
+ *   // 3. 调用宏：之后就能像内建控件一样用
+ *   #define UI_GAUGE(...) UI_WIDGET_CALL(Gauge, __VA_ARGS__)
+ *
+ *   UI_GAUGE(.subject = &vm_rpm, .max = 8000, .w = 120, .h = 120);
+ *
+ * 组合型控件（自身还要装子节点）改用 UI_WIDGET_RETURN_AS() 和 UI_WIDGET_BLOCK()，
+ * 参见 demo/ 里的 `Panel` 示例。
+ *--------------------------------------------------------------------------*/
+
+/**
+ * 声明控件属性结构体 `UI_<NAME>Props`，自动包含全部公共属性。
+ * @param NAME  控件名，决定结构体名与创建函数名
+ * @param ...   额外字段，按普通结构体成员写即可
+ */
+#define UI_WIDGET_PROPS(NAME, ...)                                              \
+    typedef struct {                                                            \
+        UI_COMMON_FIELDS                                                        \
+        __VA_ARGS__                                                             \
+    } UI_##NAME##Props
+
+/**
+ * 定义或声明创建函数。函数体内可直接使用 `parent`（父容器）与 `props`（属性指针）。
+ * 文件内私有的控件写成 `static UI_WIDGET_CREATE(Name) { ... }`。
+ */
+#define UI_WIDGET_CREATE(NAME)                                                  \
+    lv_obj_t * ui_##NAME##_create(lv_obj_t * parent, const UI_##NAME##Props * props)
+
+/** 创建函数的收尾：把公共属性套到控件上并返回它 */
+#define UI_WIDGET_RETURN(obj) UI_WIDGET_RETURN_AS(obj, ui_widget_root_)
+
+/**
+ * 组合控件的收尾：公共属性套在 `root` 上，但返回 `content`
+ * （`UI_WIDGET_BLOCK` 的 `{ }` 里的子节点会挂到 `content` 下）。
+ */
+#define UI_WIDGET_RETURN_AS(root, content)                                      \
+    do {                                                                        \
+        lv_obj_t * ui_widget_root_ = (root);                                    \
+        if(ui_widget_root_ == NULL) return NULL;                                \
+        UI_Common ui_widget_common_ = UI_COMMON_OF(props);                      \
+        ui_apply_common(ui_widget_root_, &ui_widget_common_);                   \
+        return (content);                                                       \
+    } while(0)
+
+/** 叶子控件的调用宏（表达式） */
+#define UI_WIDGET_CALL(NAME, ...)                                               \
+    ui_##NAME##_create(_cont, &UI_PROPS_OF(UI_##NAME##Props, __VA_ARGS__))
+
+/** 容器控件的调用宏，后面跟 `{ ... }` */
+#define UI_WIDGET_BLOCK(NAME, ...)                                              \
+    UI_WITH(ui_##NAME##_create(_cont, &UI_PROPS_OF(UI_##NAME##Props, __VA_ARGS__)))
+
 /* 叶子控件：表达式宏，返回控件句柄（通常直接当语句用，忽略返回值） */
 #define UI_LABEL(...)     ui_label_create(_cont,    &UI_PROPS_OF(UI_LabelProps, __VA_ARGS__))
 #define UI_BUTTON(...)    ui_button_create(_cont,   &UI_PROPS_OF(UI_ButtonProps, __VA_ARGS__))

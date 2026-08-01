@@ -67,7 +67,18 @@ void ui_apply_common(lv_obj_t * obj, const UI_Common * c)
 #endif
 
     /* 先设置对齐再设置偏移：lv_obj_align() 会覆盖 x/y */
-    if(c->align) lv_obj_align(obj, c->align, c->x, c->y);
+    if(c->align) {
+#if LV_USE_FLEX
+        /* flex 容器会自己摆放子项，对齐设置会被静默忽略 —— 提示一下，
+         * 这类"写了没反应"的问题很难自查。容器的排布请用 main_align/cross_align。 */
+        lv_obj_t * parent = lv_obj_get_parent(obj);
+        if(parent && lv_obj_get_style_layout(parent, LV_PART_MAIN) == LV_LAYOUT_FLEX) {
+            LV_LOG_WARN(".align is ignored inside a flex container; "
+                        "use the parent's .main_align / .cross_align instead");
+        }
+#endif
+        lv_obj_align(obj, c->align, c->x, c->y);
+    }
     else if(c->x || c->y) lv_obj_set_pos(obj, c->x, c->y);
 
     if(c->hidden)    lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);

@@ -43,6 +43,7 @@ target_compile_options(ui_mvvm PRIVATE -Wall -Wextra)
 
 # ---------------------------------------------------------------- 示例
 add_library(ui_mvvm_demo STATIC
+  ${UI_MVVM_DIR}/demo/custom_widgets.c
   ${UI_MVVM_DIR}/demo/dashboard_vm.c
   ${UI_MVVM_DIR}/demo/dashboard_view.c)
 

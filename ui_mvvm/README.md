@@ -62,8 +62,8 @@ ui_mvvm/
 ├── ui_reactive.h/.c       ③ 响应式控制指令集（v-show / v-if / v-for / computed）
 ├── ui_linux_async.h/.c    ④ 多线程异步支持
 ├── ui_mvvm.h              总入口
-├── demo/                  完整 MVVM 示例（Model / ViewModel / View 三个文件）
-└── test/ui_mvvm_test.c    无显示器自检（57 项断言）
+├── demo/                  完整 MVVM 示例 + 自定义控件模板样板
+└── test/ui_mvvm_test.c    无显示器自检（79 项断言）
 ```
 
 ## 四大模块
@@ -125,7 +125,57 @@ UI_BUTTON(.text = "Start", .on_click = start_cb, .grow = 1, .bg = UI_RGB(0x2D6BE
 - **颜色**：`ui_color_t` 的高 8 位是不透明度，`0` 表示未设置。用 `UI_RGB(0x8AB4F8)`
   或 `UI_ARGB(0x80, 0x00FF00)` 构造，这样纯黑 `UI_RGB(0x000000)` 也能和"未设置"区分开。
 
-自定义组件像这样声明和调用：
+#### 新增自定义控件
+
+把一个 LVGL 控件（或一组控件的组合）接进 DSL 需要三样东西：属性结构体、创建函数、调用宏。
+四个模板宏把样板压到最少，而且全部写在你自己的文件里，**不需要改本层任何代码**：
+
+```c
+/* 1. 属性：公共属性自动带上，额外字段按普通结构体成员写 */
+UI_WIDGET_PROPS(Gauge,
+    lv_subject_t * subject;
+    int32_t        min, max;
+    ui_color_t     indicator;
+);
+
+/* 2. 创建函数：体内可用 parent 和 props */
+UI_WIDGET_CREATE(Gauge)
+{
+    lv_obj_t * obj = lv_arc_create(parent);
+    lv_arc_set_range(obj, props->min, props->max ? props->max : 100);
+    if(props->subject) lv_arc_bind_value(obj, props->subject);
+    UI_WIDGET_RETURN(obj);        /* 套用全部公共属性并返回 */
+}
+
+/* 3. 调用宏 */
+#define UI_GAUGE(...) UI_WIDGET_CALL(Gauge, __VA_ARGS__)
+```
+
+之后就和内建控件一模一样，`.w` / `.grow` / `.show_if` / `.ref` 等公共属性全部自动生效：
+
+```c
+UI_GAUGE(.subject = &vm_rpm, .max = 8000, .w = 120, .grow = 1,
+         .show_if = &vm_page, .show_if_eq = PAGE_DASH);
+```
+
+组合型控件（自身还要装子节点）把收尾换成 `UI_WIDGET_RETURN_AS(root, content)`，
+调用宏换成 `UI_WIDGET_BLOCK`，这样 `UI_PANEL(...) { ... }` 里的节点就会落到内容区：
+
+```c
+UI_WIDGET_CREATE(Panel)
+{
+    lv_obj_t * root    = /* ... 标题条 ... */;
+    lv_obj_t * content = /* ... 内容区 ... */;
+    UI_WIDGET_RETURN_AS(root, content);   /* 公共属性套 root，返回 content */
+}
+#define UI_PANEL(...) UI_WIDGET_BLOCK(Panel, __VA_ARGS__)
+```
+
+完整可编译的样板见 `demo/custom_widgets.h` / `demo/custom_widgets.c`。
+
+#### 自定义组件（纯组合，不含新控件）
+
+只是把若干现成控件组合起来时，不需要走控件模板，用更轻的组件宏即可：
 
 ```c
 UI_PROPS(StatCard) {
@@ -187,8 +237,9 @@ UI_COMPUTED(&health_handle, &vm_health, compute_health, &vm_cpu, &vm_mem);
 1. **`UI_IF` 只在分支真正切换时重建。** 监听 `vm_state` 从 `5` 变到 `7`，如果两者都不等于
    参考值，子树不动。否则每次数值变化都会重建整棵子树，代价是不可接受的。
 2. **`UI_FOR` 默认全量重建，可选增量。** 全量重建语义最简单（数据怎么变都不会残留旧内容）；
-   `.incremental = 1` 时只处理差量，但要求每个 item 只创建一个顶层子节点、且列表只在
-   尾部追加/弹出。中间插删仍应使用默认模式。
+   `.incremental = 1` 时只处理差量。增量模式要求列表只在尾部追加/弹出 —— 中间插删会让
+   索引和数据错位，仍应使用默认模式。每项创建多个顶层节点是允许的（首次渲染时会量出
+   "每项几个节点"并按整项增删），但各项的节点数必须一致；不一致时会打告警并自动降级为全量。
 3. **计算属性不用 `lv_subject_init_group()`。** group subject 会在每个源状态上注册指向
    自己的内部 Observer，而这些 Observer **无法通过公开 API 摘除**，`deinit` 时会留下悬挂订阅。
    所以 `ui_computed_t` 直接给每个源挂自己的 Observer，`ui_computed_deinit()` 能干净地解除。
@@ -259,13 +310,14 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**57 项断言**覆盖建树、绑定、四个指令、异步全链路和示例页面。三种构建都通过：
+**79 项断言**覆盖建树、绑定、四个指令、异步全链路、自定义控件模板和示例页面，
+其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 57/57 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 57/57 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 79/79 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 79/79 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -282,9 +334,14 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 
 诚实地列出来，其中几条与最初的设想有出入：
 
+0. **`break` / `continue` 会被 DSL 块吞掉。** 容器宏底层是一个 `for`，所以
+   DSL 块里的 `break` 只跳出这个块，不会作用到外层的真实循环上。需要跳出外层循环时
+   把条件提到块外，或者用 `goto`。`return` 不受影响。这是本方案最需要注意的语法陷阱。
+
 1. **依赖变量遮蔽，会触发 `-Wshadow`。** 嵌套容器必须重新声明 `_cont`，这正是隐式父指针的
    来源。`ui_declarative.h` 默认在包含它的翻译单元里关掉该告警（`#define UI_KEEP_SHADOW_WARNING 1`
-   可保留）。其余的内部变量都用 `__LINE__` 生成唯一名字，不会额外遮蔽。
+   可保留）。副作用是该文件里你自己的遮蔽 bug 也不会再被报出来。其余的内部变量都用
+   `__LINE__` 生成唯一名字，不会额外遮蔽。
 2. **编译器依赖比预想的低。** 需要 C99（复合字面量 + 指定初始化器 + for 内声明），
    不需要 GCC 语句块表达式。真正受限的是 C++ —— C++ 没有指定初始化器（C++20 才部分支持，
    且不允许乱序），所以 View 层要写在 `.c` 文件里。
@@ -299,6 +356,37 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
    否则源状态通知时会访问已释放的句柄。
 8. **调试体验有代价。** 宏展开后的断点位置、编译错误信息都不如手写代码直观。
    属性名写错时的报错是"结构体没有该成员"，通常还算好定位。
+
+9. **`.show_if` 不写 `.show_if_eq` 等于"状态为 0 时才显示"。** 因为未填字段一律为 0。
+   想表达"为真时显示"必须显式写 `.show_if_eq = 1`。`.enable_if` 同理。
+
+10. **`.align` 在 flex 容器里无效。** flex 会自己摆放子项，`lv_obj_align()` 的结果会被覆盖。
+    现在会打一条 `LV_LOG_WARN`（需要 `LV_USE_LOG`），排布请用父容器的
+    `.main_align` / `.cross_align`。
+
+11. **`UI_IF` / `UI_FOR` 各自多占一个挂载点控件。** 每个挂载点是一个真实的 `lv_obj_t`
+    （几百字节），并且会在树里多一层。列表每行都塞 `UI_IF` 时这个开销要算进去。
+
+12. **`UI_IF` / `UI_FOR` 的条件只支持整数状态。** 字符串/指针型状态需要先用
+    `UI_COMPUTED` 派生出一个整数状态再用。
+
+13. **尚未覆盖的能力**：grid 布局、样式主题 token、`UI_IF` 切换的过渡动画、
+    与 `lv_translation`（`lv_tr()`）的集成、以及 `UI_FOR` 的节点复用池。
+    这些都是纯增量工作，不影响现有 API。
+
+### 已修复的缺陷（回归用例已进自检）
+
+第一版存在下列问题，均已修复并补了回归断言：
+
+| 问题 | 后果 | 修法 |
+|---|---|---|
+| 任务结束后调用 `ui_async_cancel()` | **堆 use-after-free**（ASan 可复现） | 维护在册任务链表，取消前先确认句柄有效 |
+| `ui_async_deinit()` 丢弃待处理消息 | 任务结构体与结果字符串泄漏 | 每条消息带 `cleanup` 回调，丢弃时一并回收 |
+| 取消运行中的任务 | `done` 不执行，它负责释放的资源泄漏 | `done` 改为总会执行，用 `ui_async_is_cancelled()` 区分 |
+| `UI_FOR` 增量模式 + 每项多个顶层节点 | **静默错乱**：该加节点时反而删节点 | 记录每项节点数，按整项增删；不一致时告警并降级为全量 |
+| `UI_IF` / `UI_FOR` 占用挂载点的 `user_data` | 与使用者的 `.init` 互相覆盖 | 描述符改挂在删除事件上，`user_data` 完全留给使用者 |
+| `ui_computed_init()` 逐个订阅源状态 | 初始化时计算函数被调用 N 次 | 订阅期间屏蔽回调，结束后统一算一次 |
+| `UI__NARG` 只有 8 个槽位 | 源超过 8 个时把指针值当成个数 | 扩到 16 槽，超限时由运行时截断并告警 |
 
 ## 落地路线
 
@@ -332,6 +420,17 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 公共属性：`.w .h .x .y .align .grow .pad .gap .radius .border_w .bg .border .text_color
 .font .style .hidden .transparent .clickable .no_scroll .show_if/.show_if_eq
 .enable_if/.enable_if_eq .ref .init/.init_ud`
+
+### 自定义控件模板
+
+| 宏 | 说明 |
+|---|---|
+| `UI_WIDGET_PROPS(Name, 额外字段...)` | 声明 `UI_<Name>Props`，自动含全部公共属性 |
+| `UI_WIDGET_CREATE(Name)` | 创建函数签名，体内可用 `parent` / `props` |
+| `UI_WIDGET_RETURN(obj)` | 收尾：套用公共属性并返回 |
+| `UI_WIDGET_RETURN_AS(root, content)` | 组合控件收尾：属性套 root，返回 content |
+| `UI_WIDGET_CALL(Name, ...)` | 叶子控件调用宏（表达式） |
+| `UI_WIDGET_BLOCK(Name, ...)` | 容器控件调用宏，后跟 `{ }` |
 
 ### 组件与片段
 

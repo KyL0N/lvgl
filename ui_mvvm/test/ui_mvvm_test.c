@@ -12,8 +12,11 @@
 #include "../ui_mvvm.h"
 #include "../demo/dashboard.h"
 #include "../demo/dashboard_vm.h"
+#include "../demo/custom_widgets.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -497,7 +500,208 @@ static void test_async_shell(void)
     lv_subject_deinit(&out);
 }
 
-/* ---- 10. 完整示例页面 ---- */
+/* ---- 10. 回归：ui_async_cancel 用在已结束的任务上（曾是 use-after-free） ---- */
+static void trivial_work(ui_async_task_t * task)
+{
+    ui_async_set_result(task, "ok");
+}
+
+static int cancelled_done_calls;
+static void cancel_done_cb(ui_async_task_t * task)
+{
+    cancelled_done_calls++;
+    /* 被取消的任务也会走到 done，用来释放自己的资源 */
+    free(ui_async_get_user_data(task));
+}
+
+static void slow_cancellable(ui_async_task_t * task)
+{
+    for(int i = 0; i < 100 && !ui_async_is_cancelled(task); i++) usleep(2000);
+    ui_async_set_result(task, "finished anyway");
+}
+
+static void test_async_cancel_safety(void)
+{
+    printf("test_async_cancel_safety\n");
+
+    lv_subject_t state;
+    lv_subject_init_int(&state, UI_ASYNC_IDLE);
+
+    /* (a) 任务结束后再取消：必须是安全的空操作 */
+    ui_async_task_t * done_task = UI_ASYNC(.work = trivial_work, .state = &state);
+    pump(300);
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_OK);
+    ui_async_cancel(done_task);              /* 曾经在这里 heap-use-after-free */
+    ui_async_cancel(done_task);              /* 重复调用同样安全 */
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_OK);
+
+    /* (b) 运行中取消：状态不再变化，但 done 仍会执行以便回收资源 */
+    cancelled_done_calls = 0;
+    lv_subject_set_int(&state, UI_ASYNC_IDLE);
+    char * payload = malloc(16);
+    ui_async_task_t * running = UI_ASYNC(.work = slow_cancellable, .done = cancel_done_cb,
+                                         .user_data = payload, .state = &state);
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_LOADING);
+    ui_async_cancel(running);
+    pump(600);
+    CHECK_INT(cancelled_done_calls, 1);                          /* done 被调用了 */
+    CHECK_INT(lv_subject_get_int(&state), UI_ASYNC_LOADING);     /* 状态没有被改写 */
+
+    lv_subject_deinit(&state);
+}
+
+/* ---- 11. 回归：UI_FOR 增量模式下每项多个顶层节点 ---- */
+static UI_ITEM(two_node_item)
+{
+    UI_LABEL(.text = "a");
+    UI_LABEL(.text = "b");
+}
+
+static void test_v_for_multi_node(void)
+{
+    printf("test_v_for_multi_node\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t count;
+    lv_subject_init_int(&count, 2);
+    lv_obj_t * mount = NULL;
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_FOR(.count = &count, .item_render = two_node_item, .incremental = 1, .ref = &mount);
+        }
+    }
+
+    CHECK_INT(lv_obj_get_child_count(mount), 4);      /* 2 项 x 2 节点 */
+
+    lv_subject_set_int(&count, 3);
+    CHECK_INT(lv_obj_get_child_count(mount), 6);      /* 曾经错误地删成 3 个 */
+
+    lv_subject_set_int(&count, 1);
+    CHECK_INT(lv_obj_get_child_count(mount), 2);      /* 按整项收缩 */
+
+    lv_subject_deinit(&count);
+}
+
+/* ---- 12. 回归：UI_FOR / UI_IF 不再占用 user_data ---- */
+static UI_ITEM(plain_item)
+{
+    UI_LABEL(.text = "x");
+}
+
+static void mark_user_data(lv_obj_t * obj, void * ud)
+{
+    LV_UNUSED(ud);
+    lv_obj_set_user_data(obj, (void *)(uintptr_t)0xBEEF);
+}
+
+static void test_mount_user_data_is_free(void)
+{
+    printf("test_mount_user_data_is_free\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t count;
+    lv_subject_init_int(&count, 2);
+    lv_obj_t * mount = NULL;
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_FOR(.count = &count, .item_render = plain_item, .init = mark_user_data, .ref = &mount);
+        }
+    }
+
+    /* 使用者放在 user_data 里的东西必须原封不动 */
+    CHECK((uintptr_t)lv_obj_get_user_data(mount) == 0xBEEF, "framework overwrote user_data");
+
+    /* 而 ui_for_refresh 依然能找到自己的描述符 */
+    CHECK_INT(lv_obj_get_child_count(mount), 2);
+    ui_for_refresh(mount);
+    CHECK_INT(lv_obj_get_child_count(mount), 2);
+    CHECK((uintptr_t)lv_obj_get_user_data(mount) == 0xBEEF, "user_data lost after refresh");
+
+    lv_subject_deinit(&count);
+}
+
+/* ---- 13. 回归：computed 初始化只算一次 ---- */
+static int compute_call_count;
+static void counting_compute(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * ud)
+{
+    LV_UNUSED(cnt);
+    LV_UNUSED(ud);
+    compute_call_count++;
+    lv_subject_set_int(out, ui_src_int(src, 0) + ui_src_int(src, 1) + ui_src_int(src, 2));
+}
+
+static void test_computed_init_once(void)
+{
+    printf("test_computed_init_once\n");
+
+    lv_subject_t a, b, c, out;
+    lv_subject_init_int(&a, 1);
+    lv_subject_init_int(&b, 2);
+    lv_subject_init_int(&c, 3);
+    lv_subject_init_int(&out, 0);
+
+    static ui_computed_t handle;
+    compute_call_count = 0;
+    UI_COMPUTED(&handle, &out, counting_compute, &a, &b, &c);
+
+    CHECK_INT(compute_call_count, 1);        /* 曾经是 3（每个源各触发一次） */
+    CHECK_INT(lv_subject_get_int(&out), 6);
+
+    compute_call_count = 0;
+    lv_subject_set_int(&b, 20);
+    CHECK_INT(compute_call_count, 1);
+    CHECK_INT(lv_subject_get_int(&out), 24);
+
+    ui_computed_deinit(&handle);
+    lv_subject_deinit(&a);
+    lv_subject_deinit(&b);
+    lv_subject_deinit(&c);
+    lv_subject_deinit(&out);
+}
+
+/* ---- 14. 自定义控件模板 ---- */
+static void test_custom_widget_template(void)
+{
+    printf("test_custom_widget_template\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t rpm;
+    lv_subject_init_int(&rpm, 1200);
+    lv_obj_t * gauge = NULL;
+    lv_obj_t * panel_content = NULL;
+
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            /* 叶子型自定义控件，公共属性同样生效 */
+            UI_GAUGE(.subject = &rpm, .max = 8000, .knobless = 1, .w = 90, .h = 90, .ref = &gauge);
+
+            /* 组合型自定义控件，块里的节点进内容区 */
+            UI_PANEL(.title = "Diagnostics", .accent = UI_RGB(0xF9AB6B)) {
+                UI_LABEL(.text = "line 1");
+                UI_LABEL(.text = "line 2");
+                panel_content = UI_SELF;
+            }
+        }
+    }
+
+    CHECK(gauge != NULL, "gauge not created");
+    CHECK_INT(lv_arc_get_value(gauge), 1200);
+
+    lv_obj_update_layout(scr);                       /* 读实际几何前先跑一次布局 */
+    CHECK_INT(lv_obj_get_width(gauge), 90);          /* 公共属性 .w 被应用 */
+
+    lv_subject_set_int(&rpm, 5000);
+    CHECK_INT(lv_arc_get_value(gauge), 5000);        /* 数据驱动同样生效 */
+
+    CHECK(panel_content != NULL, "panel content missing");
+    CHECK_INT(lv_obj_get_child_count(panel_content), 2);   /* 子节点落在内容区而非根节点 */
+
+    lv_subject_deinit(&rpm);
+}
+
+/* ---- 15. 完整示例页面 ---- */
 static void test_dashboard_demo(void)
 {
     printf("test_dashboard_demo\n");
@@ -558,6 +762,11 @@ int main(void)
     test_async();
     test_async_stress();
     test_async_shell();
+    test_async_cancel_safety();
+    test_v_for_multi_node();
+    test_mount_user_data_is_free();
+    test_computed_init_once();
+    test_custom_widget_template();
     test_dashboard_demo();
 
     ui_async_deinit();

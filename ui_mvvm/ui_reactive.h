@@ -90,6 +90,7 @@ typedef struct {
     lv_subject_t *   out;
     ui_compute_cb_t  cb;
     void *           user_data;
+    uint8_t          initializing;              /**< 订阅期间屏蔽回调，见 ui_computed_init() */
 } ui_computed_t;
 
 /**********************
@@ -171,8 +172,10 @@ const char * ui_src_string(lv_subject_t ** src, uint32_t idx);
  * computed：可变参数写法，源状态个数自动推导
  *   UI_COMPUTED(&total_c, &total, calc_total, &qty, &price);
  *--------------------------------*/
-#define UI__NARG(...) UI__NARG_(__VA_ARGS__, 8, 7, 6, 5, 4, 3, 2, 1)
-#define UI__NARG_(_1, _2, _3, _4, _5, _6, _7, _8, N, ...) N
+/* 计数上限要明显大于 UI_COMPUTED_MAX_SRC：万一传超了，
+ * ui_computed_init() 才能拿到真实数量并给出告警，而不是把某个指针值当成个数 */
+#define UI__NARG(...) UI__NARG_(__VA_ARGS__, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1)
+#define UI__NARG_(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, N, ...) N
 
 #define UI_COMPUTED(handle, out, cb, ...)                                       \
     ui_computed_init((handle), (out), (cb), NULL, UI__NARG(__VA_ARGS__), __VA_ARGS__)

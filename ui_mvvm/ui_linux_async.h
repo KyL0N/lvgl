@@ -140,8 +140,12 @@ void ui_async_deinit(void);
 ui_async_task_t * ui_async_run(const UI_AsyncProps * props);
 
 /**
- * 请求取消任务。只是置一个标志：`work` 需要自己轮询 `ui_async_is_cancelled()`；
- * 已取消任务的 `done` 回调与状态更新都会被跳过。
+ * 请求取消任务。只是置一个标志：`work` 需要自己轮询 `ui_async_is_cancelled()`。
+ * 被取消的任务不会再更新 `state` / `result_subject`，但 `done` 仍会执行，
+ * 以便它释放自己申请的资源（可在 `done` 里用 `ui_async_is_cancelled()` 区分）。
+ *
+ * @note 对一个已经结束的任务句柄调用本函数是安全的（内部会先确认句柄仍在册），
+ *       调用方不需要跟踪任务是否还活着。
  */
 void ui_async_cancel(ui_async_task_t * task);
 
