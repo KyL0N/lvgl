@@ -86,9 +86,15 @@ void ui_apply_common(lv_obj_t * obj, const UI_Common * c)
     if(c->no_scroll) lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
 
 #if LV_USE_OBSERVER
-    /* v-show：值等于 show_if_eq 时显示，否则加 HIDDEN 标志 */
-    if(c->show_if) lv_obj_bind_flag_if_not_eq(obj, c->show_if, LV_OBJ_FLAG_HIDDEN, c->show_if_eq);
-    if(c->enable_if) lv_obj_bind_state_if_not_eq(obj, c->enable_if, LV_STATE_DISABLED, c->enable_if_eq);
+    /* v-show 的"真值"写法：非 0 显示 / 非 0 隐藏，没有"默认参考值为 0"的坑 */
+    if(c->show_when)    lv_obj_bind_flag_if_eq(obj, c->show_when, LV_OBJ_FLAG_HIDDEN, 0);
+    if(c->hide_when)    lv_obj_bind_flag_if_not_eq(obj, c->hide_when, LV_OBJ_FLAG_HIDDEN, 0);
+    if(c->disable_when) lv_obj_bind_state_if_not_eq(obj, c->disable_when, LV_STATE_DISABLED, 0);
+
+    /* 与具体值比较的写法 */
+    if(c->show_if)   lv_obj_bind_flag_if_not_eq(obj, c->show_if, LV_OBJ_FLAG_HIDDEN, c->show_if_eq);
+    if(c->enable_if)  lv_obj_bind_state_if_not_eq(obj, c->enable_if, LV_STATE_DISABLED, c->enable_if_eq);
+    if(c->disable_if) lv_obj_bind_state_if_eq(obj, c->disable_if, LV_STATE_DISABLED, c->disable_if_eq);
 #endif
 
     if(c->ref)  *c->ref = obj;

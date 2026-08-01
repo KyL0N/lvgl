@@ -34,6 +34,18 @@ typedef struct {
     uint8_t             incremental;
 } ui_for_dsc_t;
 
+typedef struct {
+    uint32_t       count;
+    int32_t        values[UI_MATCH_MAX_CASES];
+    ui_render_cb_t renders[UI_MATCH_MAX_CASES];
+    ui_render_cb_t default_render;
+    void *         user_data;
+    int32_t        current;     /**< 当前已渲染的分支下标，-1 = 兜底，-2 = 未知 */
+} ui_match_dsc_t;
+
+#define UI_MATCH_BRANCH_NONE   (-2)
+#define UI_MATCH_BRANCH_DEFAULT (-1)
+
 /**********************
  *  STATIC PROTOTYPES
  **********************/
@@ -42,6 +54,8 @@ static bool cmp_int(int32_t a, ui_cmp_t op, int32_t b);
 static lv_obj_t * mount_create(lv_obj_t * parent, const UI_Common * common);
 static void if_dsc_free_event_cb(lv_event_t * e);
 static void for_dsc_free_event_cb(lv_event_t * e);
+static void match_dsc_free_event_cb(lv_event_t * e);
+static void match_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
 static void * dsc_of(lv_obj_t * mount, lv_event_cb_t marker);
 static void if_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
 static void for_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
@@ -122,6 +136,64 @@ void ui_for_refresh(lv_obj_t * mount)
     for_render(mount, dsc, count);
 }
 
+ui_match_builder_t ui_match_begin(lv_obj_t * parent, lv_subject_t * subject, const UI_MatchProps * p)
+{
+    ui_match_builder_t b;
+    lv_memzero(&b, sizeof(b));
+
+    b.subject   = subject;
+    b.user_data = p ? p->user_data : NULL;
+
+    if(parent && subject) {
+        UI_Common common = UI_COMMON_OF(p);
+        b.mount = mount_create(parent, &common);
+    }
+    return b;
+}
+
+void ui_match_case(ui_match_builder_t * b, int32_t value, ui_render_cb_t render)
+{
+    if(b == NULL || render == NULL) return;
+    if(b->count >= UI_MATCH_MAX_CASES) {
+        LV_LOG_WARN("UI_MATCH: more than %d cases, extra branches ignored "
+                    "(raise UI_MATCH_MAX_CASES)", UI_MATCH_MAX_CASES);
+        return;
+    }
+    b->values[b->count]  = value;
+    b->renders[b->count] = render;
+    b->count++;
+}
+
+void ui_match_default(ui_match_builder_t * b, ui_render_cb_t render)
+{
+    if(b == NULL) return;
+    b->default_render = render;
+}
+
+void ui_match_end(ui_match_builder_t * b)
+{
+    if(b == NULL || b->mount == NULL || b->subject == NULL) return;
+
+    ui_match_dsc_t * dsc = lv_malloc(sizeof(ui_match_dsc_t));
+    LV_ASSERT_MALLOC(dsc);
+    if(dsc == NULL) return;
+
+    lv_memzero(dsc, sizeof(*dsc));
+    dsc->count          = b->count;
+    dsc->default_render = b->default_render;
+    dsc->user_data      = b->user_data;
+    dsc->current        = UI_MATCH_BRANCH_NONE;
+    for(uint32_t i = 0; i < b->count; i++) {
+        dsc->values[i]  = b->values[i];
+        dsc->renders[i] = b->renders[i];
+    }
+
+    lv_obj_add_event_cb(b->mount, match_dsc_free_event_cb, LV_EVENT_DELETE, dsc);
+
+    /* 注册即触发，命中的分支在建树时就渲染好了 */
+    lv_subject_add_observer_obj(b->subject, match_observer_cb, b->mount, dsc);
+}
+
 void ui_computed_init(ui_computed_t * c, lv_subject_t * out, ui_compute_cb_t cb, void * user_data,
                       uint32_t src_cnt, ...)
 {
@@ -166,6 +238,45 @@ void ui_computed_deinit(ui_computed_t * c)
         }
     }
     c->src_cnt = 0;
+}
+
+/* 桥接函数把 user_data 当作 ui_computed_t*，从里面取出真正的计算函数：
+ * 函数指针与对象指针在 ISO C 里不能互转，所以不能直接塞进 user_data */
+static void compute_int2_bridge(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * user_data)
+{
+    LV_UNUSED(cnt);
+    ui_computed_t * c = user_data;
+    /* ui_computed_init() 内部那次立即求值发生在函数指针写入之前，跳过即可 */
+    if(c->int_fn.f2 == NULL) return;
+    lv_subject_set_int(out, c->int_fn.f2(ui_src_int(src, 0), ui_src_int(src, 1)));
+}
+
+static void compute_int3_bridge(lv_subject_t * out, lv_subject_t ** src, uint32_t cnt, void * user_data)
+{
+    LV_UNUSED(cnt);
+    ui_computed_t * c = user_data;
+    if(c->int_fn.f3 == NULL) return;
+    lv_subject_set_int(out, c->int_fn.f3(ui_src_int(src, 0), ui_src_int(src, 1), ui_src_int(src, 2)));
+}
+
+void ui_computed_init_int2(ui_computed_t * c, lv_subject_t * out, ui_compute2_int_cb_t fn,
+                           lv_subject_t * a, lv_subject_t * b)
+{
+    if(c == NULL || fn == NULL) return;
+    ui_computed_init(c, out, compute_int2_bridge, c, 2, a, b);
+    /* ui_computed_init() 会先 memzero，所以函数指针必须在它之后写入；
+     * 它内部那次立即求值发生在此之前，这里补算一次 */
+    c->int_fn.f2 = fn;
+    compute_int2_bridge(out, c->src, 2, c);
+}
+
+void ui_computed_init_int3(ui_computed_t * c, lv_subject_t * out, ui_compute3_int_cb_t fn,
+                           lv_subject_t * a, lv_subject_t * b, lv_subject_t * c_src)
+{
+    if(c == NULL || fn == NULL) return;
+    ui_computed_init(c, out, compute_int3_bridge, c, 3, a, b, c_src);
+    c->int_fn.f3 = fn;
+    compute_int3_bridge(out, c->src, 3, c);
 }
 
 int32_t ui_src_int(lv_subject_t ** src, uint32_t idx)
@@ -343,6 +454,37 @@ static void for_render(lv_obj_t * mount, ui_for_dsc_t * dsc, uint32_t count)
         dsc->rendered = 0;
         for_render(mount, dsc, count);
     }
+}
+
+static void match_dsc_free_event_cb(lv_event_t * e)
+{
+    lv_free(lv_event_get_user_data(e));
+}
+
+static void match_observer_cb(lv_observer_t * observer, lv_subject_t * subject)
+{
+    lv_obj_t * mount = lv_observer_get_target_obj(observer);
+    ui_match_dsc_t * dsc = lv_observer_get_user_data(observer);
+    if(mount == NULL || dsc == NULL) return;
+
+    int32_t value = lv_subject_get_int(subject);
+
+    int32_t branch = UI_MATCH_BRANCH_DEFAULT;
+    for(uint32_t i = 0; i < dsc->count; i++) {
+        if(dsc->values[i] == value) {
+            branch = (int32_t)i;
+            break;
+        }
+    }
+
+    /* 和 UI_IF 一样：只有命中的分支变了才重建 */
+    if(branch == dsc->current) return;
+    dsc->current = branch;
+
+    lv_obj_clean(mount);
+
+    ui_render_cb_t render = (branch == UI_MATCH_BRANCH_DEFAULT) ? dsc->default_render : dsc->renders[branch];
+    if(render) render(mount, dsc->user_data);
 }
 
 static void computed_observer_cb(lv_observer_t * observer, lv_subject_t * subject)

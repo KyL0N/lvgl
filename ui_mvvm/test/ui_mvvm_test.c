@@ -161,8 +161,8 @@ static void test_data_binding(void)
 
     UI_MOUNT(scr) {
         UI_VBOX() {
-            UI_LABEL(.subject = &temp, .fmt = "%d C");
-            UI_BAR(.subject = &temp, .max = 100, .w = 100, .h = 8);
+            UI_LABEL(.bind = &temp, .fmt = "%d C");
+            UI_BAR(.bind = &temp, .max = 100, .w = 100, .h = 8);
         }
     }
 
@@ -341,7 +341,7 @@ static void test_computed(void)
     UI_COMPUTED(&computed, &sum, compute_sum, &a, &b);
 
     UI_MOUNT(scr) {
-        UI_LABEL(.subject = &sum, .fmt = "sum=%d");
+        UI_LABEL(.bind = &sum, .fmt = "sum=%d");
     }
 
     CHECK_INT(lv_subject_get_int(&sum), 5);
@@ -391,7 +391,7 @@ static void test_async(void)
 
     UI_MOUNT(scr) {
         UI_VBOX() {
-            UI_LABEL(.subject = &result);
+            UI_LABEL(.bind = &result);
         }
     }
 
@@ -453,7 +453,7 @@ static void test_async_stress(void)
     stress_expected = 0;
 
     UI_MOUNT(scr) {
-        UI_LABEL(.subject = &stress_counter, .fmt = "%d");
+        UI_LABEL(.bind = &stress_counter, .fmt = "%d");
     }
 
     for(int t = 0; t < STRESS_THREADS; t++) {
@@ -675,7 +675,7 @@ static void test_custom_widget_template(void)
     UI_MOUNT(scr) {
         UI_VBOX() {
             /* 叶子型自定义控件，公共属性同样生效 */
-            UI_GAUGE(.subject = &rpm, .max = 8000, .knobless = 1, .w = 90, .h = 90, .ref = &gauge);
+            UI_GAUGE(.bind = &rpm, .max = 8000, .knobless = 1, .w = 90, .h = 90, .ref = &gauge);
 
             /* 组合型自定义控件，块里的节点进内容区 */
             UI_PANEL(.title = "Diagnostics", .accent = UI_RGB(0xF9AB6B)) {
@@ -701,7 +701,127 @@ static void test_custom_widget_template(void)
     lv_subject_deinit(&rpm);
 }
 
-/* ---- 15. 完整示例页面 ---- */
+/* ---- 15. UI_MATCH：一个状态多个分支 ---- */
+static int match_renders[4];
+
+static UI_FRAGMENT(case_a) { match_renders[0]++; UI_LABEL(.text = "A"); }
+static UI_FRAGMENT(case_b) { match_renders[1]++; UI_LABEL(.text = "B"); }
+static UI_FRAGMENT(case_c) { match_renders[2]++; UI_LABEL(.text = "C"); }
+static UI_FRAGMENT(case_default) { match_renders[3]++; UI_LABEL(.text = "OTHER"); }
+
+static void test_match(void)
+{
+    printf("test_match\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t state;
+    lv_subject_init_int(&state, 1);
+    lv_memzero(match_renders, sizeof(match_renders));
+
+    lv_obj_t * vbox = NULL;
+    UI_MOUNT(scr) {
+        UI_VBOX(.ref = &vbox) {
+            UI_MATCH(&state) {
+                UI_CASE(1, case_a)
+                UI_CASE(2, case_b)
+                UI_CASE(3, case_c)
+                UI_DEFAULT(case_default)
+            }
+        }
+    }
+
+    /* N 个分支只占一个挂载点（写 N 个 UI_IF 会占 N 个） */
+    CHECK_INT(lv_obj_get_child_count(vbox), 1);
+
+    /* 注册即触发：命中的分支建树时就渲染好了 */
+    CHECK_INT(match_renders[0], 1);
+    CHECK_STR(nth_label_text(scr, 0), "A");
+
+    lv_subject_set_int(&state, 3);
+    CHECK_INT(match_renders[2], 1);
+    CHECK_STR(nth_label_text(scr, 0), "C");
+    CHECK_INT(match_renders[1], 0);                  /* 没命中的分支从未被渲染 */
+
+    lv_subject_set_int(&state, 99);
+    CHECK_INT(match_renders[3], 1);                  /* 落到兜底分支 */
+    CHECK_STR(nth_label_text(scr, 0), "OTHER");
+
+    /* 值变了但仍落在同一分支 -> 不重建 */
+    lv_subject_set_int(&state, 100);
+    CHECK_INT(match_renders[3], 1);
+    CHECK_STR(nth_label_text(scr, 0), "OTHER");
+
+    lv_subject_set_int(&state, 1);
+    CHECK_INT(match_renders[0], 2);
+    CHECK_STR(nth_label_text(scr, 0), "A");
+
+    lv_subject_deinit(&state);
+}
+
+/* ---- 16. .show_when / .hide_when / .disable_when：真值语义，无参考值陷阱 ---- */
+static void test_when_props(void)
+{
+    printf("test_when_props\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_subject_t on, busy;
+    lv_subject_init_int(&on, 1);
+    lv_subject_init_int(&busy, 0);
+
+    lv_obj_t * shown = NULL, * hidden = NULL, * btn = NULL;
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            UI_LABEL(.text = "visible when on", .show_when = &on, .ref = &shown);
+            UI_LABEL(.text = "hidden when on", .hide_when = &on, .ref = &hidden);
+            UI_BUTTON(.text = "act", .disable_when = &busy, .ref = &btn);
+        }
+    }
+
+    /* on = 1（真）-> show_when 显示，hide_when 隐藏。不需要写参考值 */
+    CHECK(!lv_obj_has_flag(shown, LV_OBJ_FLAG_HIDDEN), "show_when should show on truthy");
+    CHECK(lv_obj_has_flag(hidden, LV_OBJ_FLAG_HIDDEN), "hide_when should hide on truthy");
+    CHECK(!lv_obj_has_state(btn, LV_STATE_DISABLED), "should be enabled while not busy");
+
+    lv_subject_set_int(&on, 0);
+    CHECK(lv_obj_has_flag(shown, LV_OBJ_FLAG_HIDDEN), "show_when should hide on 0");
+    CHECK(!lv_obj_has_flag(hidden, LV_OBJ_FLAG_HIDDEN), "hide_when should show on 0");
+
+    lv_subject_set_int(&busy, 1);
+    CHECK(lv_obj_has_state(btn, LV_STATE_DISABLED), "disable_when should disable on truthy");
+
+    lv_subject_deinit(&on);
+    lv_subject_deinit(&busy);
+}
+
+/* ---- 17. UI_COMPUTED_INT2：计算函数直接收值返回值 ---- */
+static int32_t times(int32_t a, int32_t b)
+{
+    return a * b;
+}
+
+static void test_computed_int2(void)
+{
+    printf("test_computed_int2\n");
+
+    lv_subject_t qty, price, total;
+    lv_subject_init_int(&qty, 3);
+    lv_subject_init_int(&price, 7);
+    lv_subject_init_int(&total, 0);
+
+    static ui_computed_t handle;
+    UI_COMPUTED_INT2(&handle, &total, times, &qty, &price);
+
+    CHECK_INT(lv_subject_get_int(&total), 21);
+    lv_subject_set_int(&qty, 5);
+    CHECK_INT(lv_subject_get_int(&total), 35);
+
+    ui_computed_deinit(&handle);
+    lv_subject_deinit(&qty);
+    lv_subject_deinit(&price);
+    lv_subject_deinit(&total);
+}
+
+/* ---- 18. 完整示例页面 ---- */
 static void test_dashboard_demo(void)
 {
     printf("test_dashboard_demo\n");
@@ -767,6 +887,9 @@ int main(void)
     test_mount_user_data_is_free();
     test_computed_init_once();
     test_custom_widget_template();
+    test_match();
+    test_when_props();
+    test_computed_int2();
     test_dashboard_demo();
 
     ui_async_deinit();

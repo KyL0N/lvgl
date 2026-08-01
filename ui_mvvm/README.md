@@ -24,16 +24,116 @@ void on_cpu_changed(int v) {
 ```c
 /* 声明式：结构即缩进，刷新由状态驱动 */
 UI_CARD(.title = "CPU") {
-    UI_LABEL(.subject = &vm_cpu, .fmt = "%d%%");
-    UI_BAR(.subject = &vm_cpu, .max = 100, .w = UI_FILL);
+    UI_LABEL(.bind = &vm_cpu, .fmt = "%d%%");
+    UI_BAR(.bind = &vm_cpu, .max = 100, .w = UI_FILL);
 }
 /* 没有控制器，没有句柄。lv_subject_set_int(&vm_cpu, 42) 就是全部 */
 ```
 
 这是一个**纯 add-on 层**：不修改 LVGL 一行代码，四个头文件加四个 `.c` 拷进工程即可用。
 
+## 五分钟上手
+
+**只有三条规则，读完就能看懂任何用本层写的界面。**
+
+### 规则 1：缩进就是控件树
+
+容器宏后面跟 `{ }`，里面写子控件。没有 `parent` 参数 —— 父容器由缩进决定。
+
+```c
+UI_SCREEN(lv_screen_active()) {
+    UI_VBOX(.pad = 16, .gap = 8) {      // 竖着排
+        UI_LABEL(.text = "Wi-Fi");
+        UI_HBOX(.gap = 8) {             // 横着排
+            UI_LABEL(.text = "SSID", .grow = 1);
+            UI_LABEL(.text = "lab-2.4G");
+        }
+    }
+}
+```
+
+### 规则 2：`.bind` 表示"这里显示的值来自哪个状态"
+
+绑定之后，改状态就等于改界面。**没有 `set_text`，也不需要保存控件句柄。**
+
+```c
+UI_LABEL(.bind = &vm_temp, .fmt = "%d °C");   // 显示 vm_temp
+UI_BAR(.bind = &vm_temp, .max = 100);         // 同一个状态，两个控件
+UI_SLIDER(.bind = &vm_volume);                // 双向：拖动会写回状态
+
+lv_subject_set_int(&vm_temp, 42);             // 上面两个控件同时刷新
+```
+
+反过来，"点一下改状态"也是属性，不用写事件回调：
+
+```c
+UI_BUTTON(.text = "Settings", .click_set = &vm_page, .click_value = PAGE_SETTINGS);
+UI_SWITCH(.bind = &vm_wifi);                  // 拨动直接写 vm_wifi
+```
+
+### 规则 3：什么时候显示什么，也交给状态
+
+```c
+UI_ROW(.label = "SSID", .show_when = &vm_wifi);          // 状态为真时才显示
+UI_BUTTON(.text = "Send", .disable_when = &vm_busy);     // 忙的时候自动置灰
+
+UI_MATCH(&vm_state) {                                    // 一个状态 -> 多种界面
+    UI_CASE(STATE_IDLE,    idle_view)
+    UI_CASE(STATE_LOADING, loading_view)
+    UI_CASE(STATE_OK,      result_view)
+    UI_DEFAULT(error_view)
+}
+
+UI_FOR(.count = &vm_log_count, .item_render = log_item); // 列表：只维护条数
+```
+
+### 一个完整的可运行文件
+
+```c
+#include "ui_mvvm.h"
+
+/* --- ViewModel：界面能看到的一切都在这里 --- */
+UI_SUBJECT_INT(vm_count);
+UI_SUBJECT_INT(vm_busy);
+
+void vm_init(void)
+{
+    UI_SUBJECT_INT_INIT(vm_count, 0);
+    UI_SUBJECT_INT_INIT(vm_busy, 0);
+}
+
+/* --- View：没有一个 lv_obj_t* 变量 --- */
+void my_screen(lv_obj_t * scr)
+{
+    UI_SCREEN(scr) {
+        UI_VBOX(.pad = 16, .gap = 12, .h = UI_FILL, .main_align = LV_FLEX_ALIGN_CENTER) {
+            UI_LABEL(.bind = &vm_count, .fmt = "Count: %d");
+            UI_BUTTON(.text = "+1", .click_inc = &vm_count, .click_step = 1,
+                      .disable_when = &vm_busy);
+            UI_BAR(.bind = &vm_count, .max = 10, .w = UI_FILL, .h = 8);
+        }
+    }
+}
+```
+
+点一下按钮，label 和 bar 一起更新 —— 中间没有任何胶水代码。
+接下来看 [四大模块](#四大模块) 了解每一层的细节。
+
+### 从 LVGL 原生写法迁移
+
+| 原生写法 | 本层写法 |
+|---|---|
+| `lv_obj_create` + `set_size` + `set_flex_flow` | `UI_VBOX(.w=, .h=)` / `UI_HBOX(...)` |
+| 存 `lv_obj_t*` 再 `lv_label_set_text_fmt()` | `UI_LABEL(.bind = &状态, .fmt = "...")` |
+| `lv_obj_add_event_cb` 里 `lv_subject_set_int` | `.click_set` / `.click_toggle` / `.click_inc` |
+| `lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN)` | `.show_when` / `.hide_when` |
+| `if(state==A) 建A else 建B` | `UI_MATCH` + `UI_CASE` |
+| `for(i..n) 建行` + 手动清空重建 | `UI_FOR(.count=, .item_render=)` |
+| 后台线程里 `lv_label_set_text` (❌ 不安全) | `UI_ASYNC(.work=, .state=, .result_subject=)` |
+
 ## 目录
 
+- [五分钟上手](#五分钟上手)
 - [快速开始](#快速开始)
 - [四大模块](#四大模块)
 - [MVVM 分层](#mvvm-分层)
@@ -63,7 +163,7 @@ ui_mvvm/
 ├── ui_linux_async.h/.c    ④ 多线程异步支持
 ├── ui_mvvm.h              总入口
 ├── demo/                  完整 MVVM 示例 + 自定义控件模板样板
-└── test/ui_mvvm_test.c    无显示器自检（79 项断言）
+└── test/ui_mvvm_test.c    无显示器自检（99 项断言）
 ```
 
 ## 四大模块
@@ -75,18 +175,18 @@ ui_mvvm/
 ```c
 #define UI_WITH(create_expr)                                       \
     for(lv_obj_t * UI__UNIQ(_ui_self_) = (create_expr),            \
-        * _cont = UI__UNIQ(_ui_self_);                             \
-        _cont != NULL;                                             \
-        _cont = NULL)
+        * ui_parent = UI__UNIQ(_ui_self_);                             \
+        ui_parent != NULL;                                             \
+        ui_parent = NULL)
 ```
 
-它做三件事：开一个块作用域、在其中声明新的 `_cont`、让循环体恰好执行一次。
-内层宏展开时引用到的 `_cont` 自然是最近一层容器 —— **隐式父指针来自 C 的词法作用域，
+它做三件事：开一个块作用域、在其中声明新的 `ui_parent`、让循环体恰好执行一次。
+内层宏展开时引用到的 `ui_parent` 自然是最近一层容器 —— **隐式父指针来自 C 的词法作用域，
 不需要任何运行时的父指针栈**。
 
-关键细节是求值顺序：`create_expr` 写在 `_ui_self_` 的初始化式里，此时新的 `_cont`
+关键细节是求值顺序：`create_expr` 写在 `_ui_self_` 的初始化式里，此时新的 `ui_parent`
 **还没有进入作用域**（C99 6.2.1p7：标识符的作用域始于其声明符结束之后），所以它读到的
-仍是外层容器。如果直接写 `lv_obj_t * _cont = f(_cont)`，读到的就是未初始化的新变量了。
+仍是外层容器。如果直接写 `lv_obj_t * ui_parent = f(ui_parent)`，读到的就是未初始化的新变量了。
 
 > **一个与原始设想不同的发现**：这套 DSL **不需要** GCC 的语句块表达式 `({ ... })`。
 > 上面用到的全部是 C99 标准特性（for 语句内声明变量、复合字面量、指定初始化器），
@@ -99,7 +199,7 @@ UI_SCREEN(lv_screen_active()) {
         UI_LABEL(.text = "Settings");
         UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
             UI_LABEL(.text = "Brightness", .grow = 1);
-            UI_SLIDER(.subject = &vm_brightness, .max = 100, .w = 160);
+            UI_SLIDER(.bind = &vm_brightness, .max = 100, .w = 160);
         }
     }
 }
@@ -133,17 +233,17 @@ UI_BUTTON(.text = "Start", .on_click = start_cb, .grow = 1, .bg = UI_RGB(0x2D6BE
 ```c
 /* 1. 属性：公共属性自动带上，额外字段按普通结构体成员写 */
 UI_WIDGET_PROPS(Gauge,
-    lv_subject_t * subject;
+    lv_subject_t * bind;
     int32_t        min, max;
     ui_color_t     indicator;
 );
 
-/* 2. 创建函数：体内可用 parent 和 props */
+/* 2. 创建函数：体内可用 ui_parent 和 props，也可以直接写 DSL 宏 */
 UI_WIDGET_CREATE(Gauge)
 {
-    lv_obj_t * obj = lv_arc_create(parent);
+    lv_obj_t * obj = lv_arc_create(ui_parent);
     lv_arc_set_range(obj, props->min, props->max ? props->max : 100);
-    if(props->subject) lv_arc_bind_value(obj, props->subject);
+    if(props->bind) lv_arc_bind_value(obj, props->bind);
     UI_WIDGET_RETURN(obj);        /* 套用全部公共属性并返回 */
 }
 
@@ -151,11 +251,11 @@ UI_WIDGET_CREATE(Gauge)
 #define UI_GAUGE(...) UI_WIDGET_CALL(Gauge, __VA_ARGS__)
 ```
 
-之后就和内建控件一模一样，`.w` / `.grow` / `.show_if` / `.ref` 等公共属性全部自动生效：
+之后就和内建控件一模一样，`.w` / `.grow` / `.show_when` / `.ref` 等公共属性全部自动生效：
 
 ```c
-UI_GAUGE(.subject = &vm_rpm, .max = 8000, .w = 120, .grow = 1,
-         .show_if = &vm_page, .show_if_eq = PAGE_DASH);
+UI_GAUGE(.bind = &vm_rpm, .max = 8000, .w = 120, .grow = 1,
+         .show_when = &vm_gauge_visible);
 ```
 
 组合型控件（自身还要装子节点）把收尾换成 `UI_WIDGET_RETURN_AS(root, content)`，
@@ -184,14 +284,14 @@ UI_PROPS(StatCard) {
     ui_color_t     accent;
 };
 
-static UI_COMPONENT(StatCard) {           /* 函数体里可以直接用 _cont 和 props */
+static UI_COMPONENT(StatCard) {           /* 函数体里可以直接用 ui_parent 和 props */
     UI_CARD(.title = props.title, .grow = 1) {
-        UI_LABEL(.subject = props.value, .fmt = "%d", .color = props.accent);
-        UI_BAR(.subject = props.value, .max = 100, .w = UI_FILL, .h = 6);
+        UI_LABEL(.bind = props.value, .fmt = "%d", .color = props.accent);
+        UI_BAR(.bind = props.value, .max = 100, .w = UI_FILL, .h = 6);
     }
 }
 
-/* 调用点：父容器由 _cont 隐式传入 */
+/* 调用点：父容器由 ui_parent 隐式传入 */
 UI_USE(StatCard, .title = "CPU", .value = &vm_cpu, .accent = UI_RGB(0x8AB4F8));
 ```
 
@@ -209,21 +309,25 @@ UI_USE(StatCard, .title = "CPU", .value = &vm_cpu, .accent = UI_RGB(0x8AB4F8));
 
 | 指令 | 行为 | 开销 |
 |---|---|---|
-| `UI_SHOW_IF_EQ(subj, v)` | 切换 `LV_OBJ_FLAG_HIDDEN`，节点常驻 | 最低 |
-| `UI_IF(...)` | **分支切换时**清空挂载点并重建子树 | 一次重建 |
+| `.show_when` / `.hide_when` / `.disable_when` | 属性写法，状态非 0 即生效（最常用） | 最低 |
+| `UI_SHOW_IF_EQ(subj, v)` | 指令写法，切换 `LV_OBJ_FLAG_HIDDEN`，节点常驻 | 最低 |
+| `UI_MATCH` + `UI_CASE` | **一个状态多个分支**，只占一个挂载点 | 一次重建 |
+| `UI_IF(...)` | 两分支版本，`UI_MATCH` 的简化情形 | 一次重建 |
 | `UI_FOR(...)` | 监听数量状态，批量渲染子项 | 全量或增量 |
 | `UI_COMPUTED(...)` | 监听多个源状态，自动写派生状态 | 一次回调 |
 | `UI_WATCH(subj, cb, ud)` | 副作用，生命周期跟随所在控件 | — |
 
 ```c
-/* v-show：只切显示，节点不销毁 */
-UI_WITH(UI_LABEL(.text = "press to start")) {
-    UI_SHOW_IF_EQ(&vm_state, STATE_IDLE);
-}
+/* v-show：优先用属性写法，不用再包一层 */
+UI_LABEL(.text = "press to start", .show_when = &vm_idle);
 
-/* v-if：三种状态各自一棵子树 */
-UI_IF(.when = &vm_state, .value = STATE_LOADING, .then_render = loading_fragment);
-UI_IF(.when = &vm_state, .value = STATE_OK,      .then_render = result_fragment);
+/* 多分支：像 switch 一样读，只占一个挂载点 */
+UI_MATCH(&vm_state, .grow = 1) {
+    UI_CASE(STATE_IDLE,    idle_view)
+    UI_CASE(STATE_LOADING, loading_view)
+    UI_CASE(STATE_OK,      result_view)
+    UI_DEFAULT(error_view)
+}
 
 /* v-for：只需要维护"条数" */
 UI_FOR(.count = &vm_log_count, .item_render = log_item, .incremental = 1);
@@ -234,7 +338,7 @@ UI_COMPUTED(&health_handle, &vm_health, compute_health, &vm_cpu, &vm_mem);
 
 三个设计点值得说明：
 
-1. **`UI_IF` 只在分支真正切换时重建。** 监听 `vm_state` 从 `5` 变到 `7`，如果两者都不等于
+1. **`UI_MATCH` / `UI_IF` 只在分支真正切换时重建。** 监听 `vm_state` 从 `5` 变到 `7`，如果两者都不等于
    参考值，子树不动。否则每次数值变化都会重建整棵子树，代价是不可接受的。
 2. **`UI_FOR` 默认全量重建，可选增量。** 全量重建语义最简单（数据怎么变都不会残留旧内容）；
    `.incremental = 1` 时只处理差量。增量模式要求列表只在尾部追加/弹出 —— 中间插删会让
@@ -302,7 +406,7 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
   形式暴露；`dashboard_vm_probe()` 之类是 command。
 - `dashboard_view.c` —— View。**整个文件没有一个 `lv_obj_t *` 变量，也没有一次 `set_text`。**
 - 交互直接写状态：`UI_BUTTON(.click_set = &vm_page, .click_value = PAGE_SETTINGS)`、
-  `UI_SWITCH(.subject = &vm_wifi)`，因此没有"控制器"这一层。
+  `UI_SWITCH(.bind = &vm_wifi)`，因此没有"控制器"这一层。
 
 句柄解耦的收益在自检的 `test_dashboard_demo` 里能直接看到：整屏 `lv_obj_clean()`
 销毁之后，ViewModel 的状态照常可读可写，不会有任何悬空指针 —— 因为 View 从来没有持有过什么。
@@ -310,14 +414,14 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**79 项断言**覆盖建树、绑定、四个指令、异步全链路、自定义控件模板和示例页面，
+**99 项断言**覆盖建树、绑定、四个指令、异步全链路、自定义控件模板和示例页面，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 79/79 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 79/79 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 99/99 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 99/99 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -338,7 +442,7 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
    DSL 块里的 `break` 只跳出这个块，不会作用到外层的真实循环上。需要跳出外层循环时
    把条件提到块外，或者用 `goto`。`return` 不受影响。这是本方案最需要注意的语法陷阱。
 
-1. **依赖变量遮蔽，会触发 `-Wshadow`。** 嵌套容器必须重新声明 `_cont`，这正是隐式父指针的
+1. **依赖变量遮蔽，会触发 `-Wshadow`。** 嵌套容器必须重新声明 `ui_parent`，这正是隐式父指针的
    来源。`ui_declarative.h` 默认在包含它的翻译单元里关掉该告警（`#define UI_KEEP_SHADOW_WARNING 1`
    可保留）。副作用是该文件里你自己的遮蔽 bug 也不会再被报出来。其余的内部变量都用
    `__LINE__` 生成唯一名字，不会额外遮蔽。
@@ -349,7 +453,7 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 4. **`0 = 未设置` 的约定有边界情况。** 需要真 0 时用 `UI_ZERO`；这是用一点点约定换取
    "加字段不破坏调用点"的可扩展性。
 5. **高频数据不要用 `UI_IF` / `UI_FOR`。** 100 Hz 的传感器流应当让控件直接绑定状态
-   （`UI_LABEL(.subject = ...)`），或者用 `UI_SHOW_IF_EQ` 切显示。频繁增删节点会带来
+   （`UI_LABEL(.bind = ...)`），或者用 `.show_when` 切显示。频繁增删节点会带来
    布局重算与重绘开销。`UI_FOR` 的 `.incremental` 和 `.max_items` 是给中等频率列表用的缓冲手段。
 6. **`UI_FOR` 没有 key 机制。** 无法像前端框架那样做最小化 diff。中间插删请用全量模式。
 7. **`ui_computed_t` 必须与被观察状态同生命周期**（通常放静态/全局变量），
@@ -358,7 +462,8 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
    属性名写错时的报错是"结构体没有该成员"，通常还算好定位。
 
 9. **`.show_if` 不写 `.show_if_eq` 等于"状态为 0 时才显示"。** 因为未填字段一律为 0。
-   想表达"为真时显示"必须显式写 `.show_if_eq = 1`。`.enable_if` 同理。
+   所以日常请用 `.show_when` / `.hide_when` / `.disable_when`（真值语义，没有参考值要记），
+   只有确实要和某个具体值比较时才用 `.show_if` + `.show_if_eq` 这一组。
 
 10. **`.align` 在 flex 容器里无效。** flex 会自己摆放子项，`lv_obj_align()` 的结果会被覆盖。
     现在会打一条 `LV_LOG_WARN`（需要 `LV_USE_LOG`），排布请用父容器的
@@ -408,7 +513,7 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 | `UI_SCREEN(scr) { }` / `UI_MOUNT(obj) { }` | 以已有控件为根开一棵树 |
 | `UI_VBOX(...) { }` / `UI_HBOX(...) { }` | 垂直 / 水平 Flex 容器 |
 | `UI_BOX(...) { }` | 自由定位容器 |
-| `UI_WITH(expr) { }` | 把 `_cont` 绑到任意表达式的结果（给叶子控件挂指令） |
+| `UI_WITH(expr) { }` | 把 `ui_parent` 绑到任意表达式的结果（给叶子控件挂指令） |
 | `UI_SELF` / `UI_KEEP(var)` | 逃生舱：取出当前控件句柄 |
 
 ### 控件
@@ -418,8 +523,8 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 （叶子，表达式）；`UI_CARD` `UI_TITLEBAR`（容器，后跟 `{ }`）。
 
 公共属性：`.w .h .x .y .align .grow .pad .gap .radius .border_w .bg .border .text_color
-.font .style .hidden .transparent .clickable .no_scroll .show_if/.show_if_eq
-.enable_if/.enable_if_eq .ref .init/.init_ud`
+.font .style .hidden .transparent .clickable .no_scroll .show_when .hide_when .disable_when
+.show_if/.show_if_eq .enable_if/.enable_if_eq .disable_if/.disable_if_eq .ref .init/.init_ud`
 
 ### 自定义控件模板
 
@@ -437,16 +542,25 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 | 宏 | 说明 |
 |---|---|
 | `UI_PROPS(Name) { ... };` | 声明组件属性结构体 |
-| `static UI_COMPONENT(Name) { }` | 定义组件（体内可用 `_cont` 与 `props`） |
+| `static UI_COMPONENT(Name) { }` | 定义组件（体内可用 `ui_parent` 与 `props`） |
 | `UI_USE(Name, .a = 1)` | 调用组件 |
-| `static UI_FRAGMENT(name) { }` | 定义可被 `UI_IF` 重建的片段（体内可用 `_cont`、`ui_ctx`） |
+| `static UI_FRAGMENT(name) { }` | 定义可被 `UI_IF` 重建的片段（体内可用 `ui_parent`、`ui_ctx`） |
 | `static UI_ITEM(name) { }` | 定义 `UI_FOR` 的单项渲染（体内可用 `index`、`ui_ctx`） |
 
 ### 响应式
 
-`UI_SHOW_IF_EQ/NE/GT/GE/LT/LE` `UI_HIDE_IF_EQ` `UI_ENABLE_IF_EQ` `UI_DISABLE_IF_EQ`
-`UI_STATE_IF_EQ` `UI_FLAG_IF_EQ` `UI_BIND_TEXT` `UI_BIND_CHECKED` `UI_BIND_STYLE`
-`UI_IF` `UI_FOR` `UI_WATCH` `UI_COMPUTED` / `UI_COMPUTED_2` / `UI_COMPUTED_3`
+属性写法（推荐）：`.bind` `.show_when` `.hide_when` `.disable_when`
+`.show_if`+`.show_if_eq` `.enable_if`+`.enable_if_eq` `.disable_if`+`.disable_if_eq`
+
+块写法：`UI_MATCH` + `UI_CASE` / `UI_DEFAULT`，`UI_IF`，`UI_FOR`
+
+指令写法（给没有对应属性的场景）：`UI_SHOW_IF_EQ/NE/GT/GE/LT/LE` `UI_HIDE_IF_EQ`
+`UI_ENABLE_IF_EQ` `UI_DISABLE_IF_EQ` `UI_STATE_IF_EQ` `UI_FLAG_IF_EQ`
+`UI_BIND_TEXT` `UI_BIND_CHECKED` `UI_BIND_STYLE` `UI_WATCH`
+
+计算属性：`UI_COMPUTED` / `UI_COMPUTED_2` / `UI_COMPUTED_3` / `UI_COMPUTED_INT2` / `UI_COMPUTED_INT3`
+
+状态声明：`UI_SUBJECT_INT(_INIT)` `UI_SUBJECT_STRING(_INIT)` `UI_SUBJECT_EXTERN`
 
 ### 异步
 

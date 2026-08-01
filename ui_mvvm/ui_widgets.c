@@ -48,7 +48,7 @@ lv_obj_t * ui_label_create(lv_obj_t * parent, const UI_LabelProps * p)
 
 #if LV_USE_OBSERVER
     /* 数据驱动：文本来自状态，之后由 Observer 自动刷新，无需持有句柄 */
-    if(p->subject) lv_label_bind_text(obj, p->subject, p->fmt);
+    if(p->bind) lv_label_bind_text(obj, p->bind, p->fmt);
     else if(p->text) lv_label_set_text(obj, p->text);
 #else
     if(p->text) lv_label_set_text(obj, p->text);
@@ -73,11 +73,11 @@ lv_obj_t * ui_button_create(lv_obj_t * parent, const UI_ButtonProps * p)
     if(p->checkable) lv_obj_add_flag(obj, LV_OBJ_FLAG_CHECKABLE);
 
 #if LV_USE_LABEL
-    if(p->text || p->text_subject) {
+    if(p->text || p->bind) {
         lv_obj_t * label = lv_label_create(obj);
         lv_obj_center(label);
 #if LV_USE_OBSERVER
-        if(p->text_subject) lv_label_bind_text(label, p->text_subject, p->text_fmt);
+        if(p->bind) lv_label_bind_text(label, p->bind, p->fmt);
         else lv_label_set_text(label, p->text);
 #else
         if(p->text) lv_label_set_text(label, p->text);
@@ -118,7 +118,7 @@ lv_obj_t * ui_slider_create(lv_obj_t * parent, const UI_SliderProps * p)
     if(p->min || p->max) lv_slider_set_range(obj, p->min, p->max ? p->max : 100);
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_slider_bind_value(obj, p->subject);
+    if(p->bind) lv_slider_bind_value(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -141,7 +141,7 @@ lv_obj_t * ui_bar_create(lv_obj_t * parent, const UI_BarProps * p)
     set_part_color(obj, p->indicator, LV_PART_INDICATOR);
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_bar_bind_value(obj, p->subject);
+    if(p->bind) lv_bar_bind_value(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -161,7 +161,7 @@ lv_obj_t * ui_switch_create(lv_obj_t * parent, const UI_SwitchProps * p)
     if(obj == NULL) return NULL;
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_obj_bind_checked(obj, p->subject);
+    if(p->bind) lv_obj_bind_checked(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -183,7 +183,7 @@ lv_obj_t * ui_checkbox_create(lv_obj_t * parent, const UI_CheckboxProps * p)
     if(p->text) lv_checkbox_set_text(obj, p->text);
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_obj_bind_checked(obj, p->subject);
+    if(p->bind) lv_obj_bind_checked(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -207,7 +207,7 @@ lv_obj_t * ui_arc_create(lv_obj_t * parent, const UI_ArcProps * p)
     set_part_color(obj, p->indicator, LV_PART_INDICATOR);
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_arc_bind_value(obj, p->subject);
+    if(p->bind) lv_arc_bind_value(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -229,7 +229,7 @@ lv_obj_t * ui_dropdown_create(lv_obj_t * parent, const UI_DropdownProps * p)
     if(p->options) lv_dropdown_set_options(obj, p->options);
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_dropdown_bind_value(obj, p->subject);
+    if(p->bind) lv_dropdown_bind_value(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -251,7 +251,7 @@ lv_obj_t * ui_roller_create(lv_obj_t * parent, const UI_RollerProps * p)
     if(p->options) lv_roller_set_options(obj, p->options, LV_ROLLER_MODE_NORMAL);
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_roller_bind_value(obj, p->subject);
+    if(p->bind) lv_roller_bind_value(obj, p->bind);
 #endif
 
     UI_Common common = UI_COMMON_OF(p);
@@ -271,7 +271,7 @@ lv_obj_t * ui_image_create(lv_obj_t * parent, const UI_ImageProps * p)
     if(obj == NULL) return NULL;
 
 #if LV_USE_OBSERVER
-    if(p->subject) lv_image_bind_src(obj, p->subject);
+    if(p->bind) lv_image_bind_src(obj, p->bind);
     else if(p->src) lv_image_set_src(obj, p->src);
 #else
     if(p->src) lv_image_set_src(obj, p->src);
@@ -321,9 +321,9 @@ lv_obj_t * ui_textarea_create(lv_obj_t * parent, const UI_TextareaProps * p)
 #if LV_USE_OBSERVER
     /* LVGL 没有内建的 textarea 绑定，这里做一个双向绑定：
      * 状态变化 -> 刷新文本；用户输入 -> 回写状态。两侧都先比较再赋值，避免回环。 */
-    if(p->subject) {
-        lv_subject_add_observer_obj(p->subject, textarea_subject_observer_cb, obj, NULL);
-        lv_obj_add_event_cb(obj, textarea_changed_event_cb, LV_EVENT_VALUE_CHANGED, p->subject);
+    if(p->bind) {
+        lv_subject_add_observer_obj(p->bind, textarea_subject_observer_cb, obj, NULL);
+        lv_obj_add_event_cb(obj, textarea_changed_event_cb, LV_EVENT_VALUE_CHANGED, p->bind);
     }
 #endif
 
@@ -369,12 +369,12 @@ lv_obj_t * ui_card_create(lv_obj_t * parent, const UI_CardProps * p)
 #endif
 
 #if LV_USE_LABEL
-    if(p->title || p->title_subject) {
+    if(p->title || p->bind) {
         lv_obj_t * title = lv_label_create(root);
         if(p->title_font) lv_obj_set_style_text_font(title, p->title_font, 0);
         if(UI_IS_SET(p->title_color)) lv_obj_set_style_text_color(title, lv_color_hex(UI_HEX_OF(p->title_color)), 0);
 #if LV_USE_OBSERVER
-        if(p->title_subject) lv_label_bind_text(title, p->title_subject, p->title_fmt);
+        if(p->bind) lv_label_bind_text(title, p->bind, p->fmt);
         else lv_label_set_text(title, p->title);
 #else
         if(p->title) lv_label_set_text(title, p->title);
@@ -382,7 +382,7 @@ lv_obj_t * ui_card_create(lv_obj_t * parent, const UI_CardProps * p)
     }
 #endif
 
-    /* 内容区：UI_CARD(){ ... } 块里的 _cont 就是它 */
+    /* 内容区：UI_CARD(){ ... } 块里的 ui_parent 就是它 */
     lv_obj_t * content = plain_container(root);
     lv_obj_remove_flag(content, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(content, LV_PCT(100), LV_SIZE_CONTENT);
@@ -423,10 +423,10 @@ lv_obj_t * ui_titlebar_create(lv_obj_t * parent, const UI_TitleBarProps * p)
 #endif
 
 #if LV_USE_LABEL
-    if(p->title || p->title_subject) {
+    if(p->title || p->bind) {
         lv_obj_t * title = lv_label_create(root);
 #if LV_USE_OBSERVER
-        if(p->title_subject) lv_label_bind_text(title, p->title_subject, p->title_fmt);
+        if(p->bind) lv_label_bind_text(title, p->bind, p->fmt);
         else lv_label_set_text(title, p->title);
 #else
         if(p->title) lv_label_set_text(title, p->title);
@@ -477,11 +477,11 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p)
     lv_obj_set_flex_grow(gap, 1);
 #endif
 
-    if(p->value || p->value_subject) {
+    if(p->value || p->bind) {
         lv_obj_t * v = lv_label_create(root);
         if(UI_IS_SET(p->value_color)) lv_obj_set_style_text_color(v, lv_color_hex(UI_HEX_OF(p->value_color)), 0);
 #if LV_USE_OBSERVER
-        if(p->value_subject) lv_label_bind_text(v, p->value_subject, p->value_fmt);
+        if(p->bind) lv_label_bind_text(v, p->bind, p->fmt);
         else lv_label_set_text(v, p->value);
 #else
         if(p->value) lv_label_set_text(v, p->value);

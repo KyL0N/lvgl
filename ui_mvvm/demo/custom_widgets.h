@@ -24,7 +24,7 @@ extern "C" {
  *--------------------------------------------------------------------------*/
 
 UI_WIDGET_PROPS(Gauge,
-                lv_subject_t * subject;    /**< 绑定的整数状态 */
+                lv_subject_t * bind;       /**< 绑定的整数状态 */
                 int32_t        min, max;   /**< 量程，max 为 0 时用 100 */
                 ui_color_t     indicator;  /**< 指示弧颜色 */
                 uint8_t        knobless;   /**< 隐藏拖动手柄，纯展示 */
@@ -33,7 +33,7 @@ UI_WIDGET_PROPS(Gauge,
 /** 创建函数由 UI_WIDGET_CREATE 生成签名，实现在 .c 里 */
 UI_WIDGET_CREATE(Gauge);
 
-/** 调用宏：之后 UI_GAUGE(.subject = &x, .max = 8000) 就能用了 */
+/** 调用宏：之后 UI_GAUGE(.bind = &x, .max = 8000) 就能用了 */
 #define UI_GAUGE(...) UI_WIDGET_CALL(Gauge, __VA_ARGS__)
 
 /*--------------------------------------------------------------------------
@@ -42,7 +42,7 @@ UI_WIDGET_CREATE(Gauge);
 
 UI_WIDGET_PROPS(Panel,
                 const char *   title;
-                lv_subject_t * title_subject;
+                lv_subject_t * title_bind;
                 ui_color_t     accent;      /**< 标题左侧色条的颜色 */
                 uint8_t        collapsed;   /**< 折叠时只显示标题 */
                );

@@ -2,9 +2,10 @@
  * @file dashboard_view.c
  * @brief 示例 View —— 整个文件没有一个 `lv_obj_t *` 变量，也没有一次 `set_text`。
  *
- * 界面上所有会变化的东西都绑定到 ViewModel 的状态上；
- * 所有交互都直接写状态（`click_set` / `click_toggle` / 双向绑定），
- * 因此不需要"控制器"去手动同步控件。
+ * 三条规则就能读懂全文：
+ *   1. 缩进就是控件树，容器宏后面跟 `{ }`。
+ *   2. `.bind = &某状态` 表示"这里显示的值来自这个状态"，之后自动刷新。
+ *   3. `.show_when` / `UI_MATCH` 决定什么时候显示什么，不需要手动增删控件。
  *
  * 注意：LVGL 内置的 Montserrat 字体不含中文字形，因此界面文案用 ASCII，
  * 中文只出现在注释里。接入中文字库后把字符串换成中文即可。
@@ -16,6 +17,7 @@
 
 #include "dashboard.h"
 #include "dashboard_vm.h"
+#include "custom_widgets.h"
 
 /*********************
  *      DEFINES
@@ -35,9 +37,6 @@ static void on_probe_clicked(lv_event_t * e);
 
 /*--------------------------------------------------------------------------
  * 可复用组件：一张指标卡
- *
- * 属性用 C99 指定初始化器传入，未填的字段自动为 0/NULL，
- * 调用点写起来接近 JSX 的 attribute。
  *--------------------------------------------------------------------------*/
 
 UI_PROPS(StatCard) {
@@ -51,21 +50,24 @@ static UI_COMPONENT(StatCard)
 {
     UI_CARD(.title = props.title, .grow = 1, .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
         UI_HBOX(.gap = 4, .cross_align = LV_FLEX_ALIGN_END) {
-            /* 数值直接绑定状态：状态一变，标签自己刷新 */
-            UI_LABEL(.subject = props.value, .fmt = "%d", .color = props.accent);
+            UI_LABEL(.bind = props.value, .fmt = "%d", .color = props.accent);
             UI_LABEL(.text = props.unit, .color = COLOR_MUTED);
         }
-        UI_BAR(.subject = props.value, .max = 100, .w = UI_FILL, .h = 6,
+        UI_BAR(.bind = props.value, .max = 100, .w = UI_FILL, .h = 6,
                .indicator = props.accent, .bg = UI_RGB(0x2A2A3A));
     }
 }
 
 /*--------------------------------------------------------------------------
- * 片段（fragment）：可以被 UI_IF 按需重建的子树
+ * 片段：UI_MATCH / UI_IF 按需重建的子树
  *--------------------------------------------------------------------------*/
 
-/** 探测中：转圈 + 文案 */
-static UI_FRAGMENT(probe_loading_fragment)
+static UI_FRAGMENT(probe_idle_view)
+{
+    UI_LABEL(.text = "Press Probe to read system info", .color = COLOR_MUTED);
+}
+
+static UI_FRAGMENT(probe_loading_view)
 {
     UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
         UI_SPINNER(.w = 24, .h = 24);
@@ -73,14 +75,12 @@ static UI_FRAGMENT(probe_loading_fragment)
     }
 }
 
-/** 探测成功：直接显示结果状态 */
-static UI_FRAGMENT(probe_result_fragment)
+static UI_FRAGMENT(probe_result_view)
 {
-    UI_LABEL(.subject = &vm_probe_result, .w = UI_FILL, .long_mode = LV_LABEL_LONG_MODE_WRAP);
+    UI_LABEL(.bind = &vm_probe_result, .w = UI_FILL, .long_mode = LV_LABEL_LONG_MODE_WRAP);
 }
 
-/** 探测失败 */
-static UI_FRAGMENT(probe_error_fragment)
+static UI_FRAGMENT(probe_error_view)
 {
     UI_LABEL(.text = "Probe failed", .color = COLOR_WARN);
 }
@@ -95,39 +95,36 @@ static UI_ITEM(log_item)
  * 页面
  *--------------------------------------------------------------------------*/
 
-/** 概览页 */
 static UI_FRAGMENT(overview_page)
 {
     UI_VBOX(.gap = 12, .h = UI_FILL) {
 
-        /* 两张指标卡，组件复用 */
         UI_HBOX(.gap = 12) {
             UI_USE(StatCard, .title = "CPU", .value = &vm_cpu, .unit = "%", .accent = COLOR_ACCENT);
             UI_USE(StatCard, .title = "MEM", .value = &vm_mem, .unit = "%", .accent = COLOR_WARN);
         }
 
-        /* 计算属性：health 由 cpu/mem 自动派生，这里只管显示 */
-        UI_ROW(.label = "Health", .value_subject = &vm_health, .value_color = COLOR_MUTED);
+        /* 两个计算属性，界面只管显示 */
+        UI_ROW(.label = "Health", .bind = &vm_health, .value_color = COLOR_MUTED);
+        UI_GAUGE(.bind = &vm_load, .max = 100, .knobless = 1, .w = 88, .h = 88,
+                 .indicator = COLOR_ACCENT, .align = LV_ALIGN_CENTER);
 
         UI_CARD(.title = "System probe", .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
 
-            /* 需要调用 command 的场景：事件回调只做一件事 —— 转发给 ViewModel */
-            UI_WITH(UI_BUTTON(.text = "Probe", .on_click = on_probe_clicked, .w = 110)) {
-                UI_DISABLE_IF_EQ(&vm_probe_state, UI_ASYNC_LOADING);   /* 探测中禁用按钮 */
-            }
+            /* 探测中禁用按钮 —— 直接写成属性，不用再包一层 */
+            UI_BUTTON(.text = "Probe", .on_click = on_probe_clicked, .w = 110,
+                      .disable_if = &vm_probe_state, .disable_if_eq = UI_ASYNC_LOADING);
 
-            /* v-show：空闲提示常驻节点，只切换显示 */
-            UI_WITH(UI_LABEL(.text = "Press Probe to read system info", .color = COLOR_MUTED)) {
-                UI_SHOW_IF_EQ(&vm_probe_state, UI_ASYNC_IDLE);
+            /* 一个状态 -> 四种界面，像 switch 一样读，只占一个挂载点 */
+            UI_MATCH(&vm_probe_state) {
+                UI_CASE(UI_ASYNC_IDLE,    probe_idle_view)
+                UI_CASE(UI_ASYNC_LOADING, probe_loading_view)
+                UI_CASE(UI_ASYNC_OK,      probe_result_view)
+                UI_DEFAULT(probe_error_view)
             }
-
-            /* v-if：三种结果状态各自对应一棵子树，切换时才重建 */
-            UI_IF(.when = &vm_probe_state, .value = UI_ASYNC_LOADING, .then_render = probe_loading_fragment);
-            UI_IF(.when = &vm_probe_state, .value = UI_ASYNC_OK,      .then_render = probe_result_fragment);
-            UI_IF(.when = &vm_probe_state, .value = UI_ASYNC_ERROR,   .then_render = probe_error_fragment);
         }
 
-        /* v-for：监听条数，自动渲染列表 */
+        /* v-for：只需要维护"条数" */
         UI_CARD(.title = "Log", .grow = 1, .h = UI_FILL, .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
             UI_VBOX(.h = UI_FILL, .scrollable = 1) {
                 UI_FOR(.count = &vm_log_count, .item_render = log_item, .incremental = 1);
@@ -136,32 +133,30 @@ static UI_FRAGMENT(overview_page)
     }
 }
 
-/** 设置页 */
 static UI_FRAGMENT(settings_page)
 {
     UI_VBOX(.gap = 12) {
-        UI_CARD(.title = "Display", .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
+        /* 自定义组合控件，用法和内建容器一样 */
+        UI_PANEL(.title = "Display", .accent = COLOR_ACCENT) {
             UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
                 UI_LABEL(.text = "Brightness", .w = 110);
-                /* 双向绑定：拖动滑杆直接写状态 */
-                UI_SLIDER(.subject = &vm_brightness, .min = 0, .max = 100, .grow = 1);
-                UI_LABEL(.subject = &vm_brightness, .fmt = "%d%%", .w = 48, .color = COLOR_MUTED);
+                UI_SLIDER(.bind = &vm_brightness, .min = 0, .max = 100, .grow = 1);
+                UI_LABEL(.bind = &vm_brightness, .fmt = "%d%%", .w = 48, .color = COLOR_MUTED);
             }
             UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
                 UI_LABEL(.text = "Dark mode", .grow = 1);
-                UI_SWITCH(.subject = &vm_dark_mode);
+                UI_SWITCH(.bind = &vm_dark_mode);
             }
         }
 
-        UI_CARD(.title = "Network", .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
+        UI_PANEL(.title = "Network", .accent = COLOR_WARN) {
             UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
                 UI_LABEL(.text = "Wi-Fi", .grow = 1);
-                UI_SWITCH(.subject = &vm_wifi);
+                UI_SWITCH(.bind = &vm_wifi);
             }
-            /* Wi-Fi 关掉时这一行整体隐藏（v-show，节点不销毁） */
-            UI_WITH(UI_ROW(.label = "SSID", .value = "lab-2.4G", .value_color = COLOR_MUTED)) {
-                UI_SHOW_IF_EQ(&vm_wifi, 1);
-            }
+            /* Wi-Fi 关掉时整行隐藏。.show_when = 状态为真时显示，没有参考值要记 */
+            UI_ROW(.label = "SSID", .value = "lab-2.4G", .value_color = COLOR_MUTED,
+                   .show_when = &vm_wifi);
         }
     }
 }
@@ -177,15 +172,15 @@ void dashboard_create(lv_obj_t * parent)
 
             UI_TITLEBAR(.title = "Device Dashboard") {
                 /* 点击即写状态，没有事件回调也没有句柄 */
-                UI_BUTTON(.text = "Overview", .click_set = &vm_page, .click_value = DASHBOARD_PAGE_OVERVIEW,
-                          .enable_if = &vm_page, .enable_if_eq = DASHBOARD_PAGE_SETTINGS);
-                UI_BUTTON(.text = "Settings", .click_set = &vm_page, .click_value = DASHBOARD_PAGE_SETTINGS,
-                          .enable_if = &vm_page, .enable_if_eq = DASHBOARD_PAGE_OVERVIEW);
+                UI_BUTTON(.text = "Overview", .click_set = &vm_page, .click_value = DASHBOARD_PAGE_OVERVIEW);
+                UI_BUTTON(.text = "Settings", .click_set = &vm_page, .click_value = DASHBOARD_PAGE_SETTINGS);
             }
 
-            /* 路由：页签切换时才重建对应页面 */
-            UI_IF(.when = &vm_page, .value = DASHBOARD_PAGE_OVERVIEW, .grow = 1, .h = UI_FILL,
-                  .then_render = overview_page, .else_render = settings_page);
+            /* 路由也是 UI_MATCH：加一页就加一行 UI_CASE */
+            UI_MATCH(&vm_page, .grow = 1, .h = UI_FILL) {
+                UI_CASE(DASHBOARD_PAGE_OVERVIEW, overview_page)
+                UI_CASE(DASHBOARD_PAGE_SETTINGS, settings_page)
+            }
         }
     }
 }

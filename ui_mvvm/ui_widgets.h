@@ -8,13 +8,13 @@
  * @code
  * UI_LABEL(.text = "Hello", .color = UI_RGB(0x8AB4F8), .font = &lv_font_montserrat_14);
  * UI_BUTTON(.text = "开始", .on_click = start_cb, .grow = 1);
- * UI_SLIDER(.subject = &volume, .min = 0, .max = 100, .w = UI_FILL);
+ * UI_SLIDER(.bind = &volume, .min = 0, .max = 100, .w = UI_FILL);
  * @endcode
  *
  * 未填写的字段会被自动零初始化，各创建函数按"0 = 使用默认值"来解释，
  * 因此不需要为每个控件维护一份可选参数表。
  *
- * 凡是带 `subject` 字段的控件都会用 LVGL 的 Observer 绑定，之后由数据驱动刷新，
+ * 统一规则：`.bind` 永远表示"这个控件显示的值来自哪个状态"。绑定之后由数据驱动刷新，
  * 业务代码不需要再持有控件句柄、也不需要手动 `lv_label_set_text()`。
  */
 
@@ -39,8 +39,8 @@ extern "C" {
 typedef struct {
     UI_COMMON_FIELDS
     const char *      text;        /**< 静态文本 */
-    lv_subject_t *    subject;     /**< 绑定的状态；非空时文本由状态驱动 */
-    const char *      fmt;         /**< 配合 subject 的格式串，NULL 时按类型自动选择 */
+    lv_subject_t *    bind;        /**< 绑定的状态；非空时文本由状态驱动，覆盖 .text */
+    const char *      fmt;         /**< 配合 .bind 的格式串，NULL 时按类型自动选择 */
     ui_color_t        color;       /**< 文本颜色（等价于 text_color） */
     lv_label_long_mode_t long_mode;
     lv_text_align_t   text_align;
@@ -50,8 +50,8 @@ typedef struct {
 typedef struct {
     UI_COMMON_FIELDS
     const char *      text;
-    lv_subject_t *    text_subject;  /**< 文本由状态驱动 */
-    const char *      text_fmt;
+    lv_subject_t *    bind;          /**< 按钮文字由状态驱动 */
+    const char *      fmt;
     lv_event_cb_t     on_click;
     void *            user_data;
     uint8_t           checkable;
@@ -66,7 +66,7 @@ typedef struct {
 /** 滑杆 */
 typedef struct {
     UI_COMMON_FIELDS
-    lv_subject_t *    subject;   /**< 双向绑定 */
+    lv_subject_t *    bind;      /**< 双向绑定：拖动写状态，状态变化也会回来 */
     int32_t           min;
     int32_t           max;       /**< 0 表示沿用 LVGL 默认的 0..100 */
     lv_slider_mode_t  mode;
@@ -75,7 +75,7 @@ typedef struct {
 /** 进度条 */
 typedef struct {
     UI_COMMON_FIELDS
-    lv_subject_t *    subject;
+    lv_subject_t *    bind;
     int32_t           min;
     int32_t           max;
     uint8_t           animate;
@@ -85,20 +85,20 @@ typedef struct {
 /** 开关 */
 typedef struct {
     UI_COMMON_FIELDS
-    lv_subject_t *    subject;   /**< 双向绑定 checked 状态 */
+    lv_subject_t *    bind;      /**< 双向绑定 checked 状态 */
 } UI_SwitchProps;
 
 /** 复选框 */
 typedef struct {
     UI_COMMON_FIELDS
     const char *      text;
-    lv_subject_t *    subject;
+    lv_subject_t *    bind;
 } UI_CheckboxProps;
 
 /** 圆弧 */
 typedef struct {
     UI_COMMON_FIELDS
-    lv_subject_t *    subject;
+    lv_subject_t *    bind;
     int32_t           min;
     int32_t           max;
     lv_arc_mode_t     mode;
@@ -109,7 +109,7 @@ typedef struct {
 typedef struct {
     UI_COMMON_FIELDS
     const char *      options;   /**< "A\nB\nC" */
-    lv_subject_t *    subject;   /**< 双向绑定选中项索引 */
+    lv_subject_t *    bind;      /**< 双向绑定选中项索引 */
 } UI_DropdownProps;
 
 typedef UI_DropdownProps UI_RollerProps;
@@ -118,7 +118,7 @@ typedef UI_DropdownProps UI_RollerProps;
 typedef struct {
     UI_COMMON_FIELDS
     const void *      src;
-    lv_subject_t *    subject;   /**< 指针型状态，值即图片源 */
+    lv_subject_t *    bind;      /**< 指针型状态，值即图片源 */
 } UI_ImageProps;
 
 /** 加载动画 */
@@ -133,7 +133,7 @@ typedef struct {
     UI_COMMON_FIELDS
     const char *      text;
     const char *      placeholder;
-    lv_subject_t *    subject;      /**< 字符串状态，输入时回写、状态变化时刷新 */
+    lv_subject_t *    bind;         /**< 字符串状态，输入时回写、状态变化时刷新 */
     uint8_t           one_line;
     uint8_t           password;
     uint32_t          max_length;
@@ -149,12 +149,12 @@ typedef struct {
  * 组合型组件（容器）
  *--------------------------------*/
 
-/** 卡片：标题 + 内容区。内容区就是 `UI_CARD(){ ... }` 块里的 `_cont` */
+/** 卡片：标题 + 内容区。内容区就是 `UI_CARD(){ ... }` 块里的 `ui_parent` */
 typedef struct {
     UI_COMMON_FIELDS
     const char *      title;
-    lv_subject_t *    title_subject;
-    const char *      title_fmt;
+    lv_subject_t *    bind;        /**< 标题由状态驱动 */
+    const char *      fmt;
     ui_color_t        title_color;
     const lv_font_t * title_font;
 } UI_CardProps;
@@ -163,8 +163,8 @@ typedef struct {
 typedef struct {
     UI_COMMON_FIELDS
     const char *      title;
-    lv_subject_t *    title_subject;
-    const char *      title_fmt;
+    lv_subject_t *    bind;        /**< 标题由状态驱动 */
+    const char *      fmt;
     const char *      back_text;   /**< NULL 表示不显示返回按钮 */
     lv_event_cb_t     on_back;
     void *            user_data;
@@ -175,8 +175,8 @@ typedef struct {
     UI_COMMON_FIELDS
     const char *      label;
     const char *      value;
-    lv_subject_t *    value_subject;
-    const char *      value_fmt;
+    lv_subject_t *    bind;        /**< 右侧的值由状态驱动 */
+    const char *      fmt;
     ui_color_t        value_color;
     lv_event_cb_t     on_click;
     void *            user_data;
@@ -222,19 +222,22 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p);
  *       ui_color_t     indicator;
  *   );
  *
- *   // 2. 创建函数：函数体里可用 `parent` 和 `props`
+ *   // 2. 创建函数：函数体里可用 `ui_parent`（父容器）和 `props`
  *   static UI_WIDGET_CREATE(Gauge)
  *   {
- *       lv_obj_t * obj = lv_arc_create(parent);
+ *       lv_obj_t * obj = lv_arc_create(ui_parent);
  *       lv_arc_set_range(obj, props->min, props->max ? props->max : 100);
- *       if(props->subject) lv_arc_bind_value(obj, props->subject);
+ *       if(props->bind) lv_arc_bind_value(obj, props->bind);
  *       UI_WIDGET_RETURN(obj);          // 套用公共属性并返回
  *   }
+ *
+ * 因为父容器就叫 `ui_parent`，创建函数里可以直接用 DSL 宏搭结构，
+ * 不必退回到裸的 lv_obj_create()。
  *
  *   // 3. 调用宏：之后就能像内建控件一样用
  *   #define UI_GAUGE(...) UI_WIDGET_CALL(Gauge, __VA_ARGS__)
  *
- *   UI_GAUGE(.subject = &vm_rpm, .max = 8000, .w = 120, .h = 120);
+ *   UI_GAUGE(.bind = &vm_rpm, .max = 8000, .w = 120, .h = 120);
  *
  * 组合型控件（自身还要装子节点）改用 UI_WIDGET_RETURN_AS() 和 UI_WIDGET_BLOCK()，
  * 参见 demo/ 里的 `Panel` 示例。
@@ -252,11 +255,12 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p);
     } UI_##NAME##Props
 
 /**
- * 定义或声明创建函数。函数体内可直接使用 `parent`（父容器）与 `props`（属性指针）。
+ * 定义或声明创建函数。函数体内可直接使用 `ui_parent`（父容器）与 `props`（属性指针）；
+ * 父容器变量就叫 `ui_parent`，所以函数体里能直接写 DSL 宏。
  * 文件内私有的控件写成 `static UI_WIDGET_CREATE(Name) { ... }`。
  */
 #define UI_WIDGET_CREATE(NAME)                                                  \
-    lv_obj_t * ui_##NAME##_create(lv_obj_t * parent, const UI_##NAME##Props * props)
+    lv_obj_t * ui_##NAME##_create(lv_obj_t * ui_parent, const UI_##NAME##Props * props)
 
 /** 创建函数的收尾：把公共属性套到控件上并返回它 */
 #define UI_WIDGET_RETURN(obj) UI_WIDGET_RETURN_AS(obj, ui_widget_root_)
@@ -276,31 +280,31 @@ lv_obj_t * ui_row_create(lv_obj_t * parent, const UI_RowProps * p);
 
 /** 叶子控件的调用宏（表达式） */
 #define UI_WIDGET_CALL(NAME, ...)                                               \
-    ui_##NAME##_create(_cont, &UI_PROPS_OF(UI_##NAME##Props, __VA_ARGS__))
+    ui_##NAME##_create(ui_parent, &UI_PROPS_OF(UI_##NAME##Props, __VA_ARGS__))
 
 /** 容器控件的调用宏，后面跟 `{ ... }` */
 #define UI_WIDGET_BLOCK(NAME, ...)                                              \
-    UI_WITH(ui_##NAME##_create(_cont, &UI_PROPS_OF(UI_##NAME##Props, __VA_ARGS__)))
+    UI_WITH(ui_##NAME##_create(ui_parent, &UI_PROPS_OF(UI_##NAME##Props, __VA_ARGS__)))
 
 /* 叶子控件：表达式宏，返回控件句柄（通常直接当语句用，忽略返回值） */
-#define UI_LABEL(...)     ui_label_create(_cont,    &UI_PROPS_OF(UI_LabelProps, __VA_ARGS__))
-#define UI_BUTTON(...)    ui_button_create(_cont,   &UI_PROPS_OF(UI_ButtonProps, __VA_ARGS__))
-#define UI_SLIDER(...)    ui_slider_create(_cont,   &UI_PROPS_OF(UI_SliderProps, __VA_ARGS__))
-#define UI_BAR(...)       ui_bar_create(_cont,      &UI_PROPS_OF(UI_BarProps, __VA_ARGS__))
-#define UI_SWITCH(...)    ui_switch_create(_cont,   &UI_PROPS_OF(UI_SwitchProps, __VA_ARGS__))
-#define UI_CHECKBOX(...)  ui_checkbox_create(_cont, &UI_PROPS_OF(UI_CheckboxProps, __VA_ARGS__))
-#define UI_ARC(...)       ui_arc_create(_cont,      &UI_PROPS_OF(UI_ArcProps, __VA_ARGS__))
-#define UI_DROPDOWN(...)  ui_dropdown_create(_cont, &UI_PROPS_OF(UI_DropdownProps, __VA_ARGS__))
-#define UI_ROLLER(...)    ui_roller_create(_cont,   &UI_PROPS_OF(UI_RollerProps, __VA_ARGS__))
-#define UI_IMAGE(...)     ui_image_create(_cont,    &UI_PROPS_OF(UI_ImageProps, __VA_ARGS__))
-#define UI_SPINNER(...)   ui_spinner_create(_cont,  &UI_PROPS_OF(UI_SpinnerProps, __VA_ARGS__))
-#define UI_TEXTAREA(...)  ui_textarea_create(_cont, &UI_PROPS_OF(UI_TextareaProps, __VA_ARGS__))
-#define UI_SPACER(...)    ui_spacer_create(_cont,   &UI_PROPS_OF(UI_SpacerProps, __VA_ARGS__))
-#define UI_ROW(...)       ui_row_create(_cont,      &UI_PROPS_OF(UI_RowProps, __VA_ARGS__))
+#define UI_LABEL(...)     ui_label_create(ui_parent,    &UI_PROPS_OF(UI_LabelProps, __VA_ARGS__))
+#define UI_BUTTON(...)    ui_button_create(ui_parent,   &UI_PROPS_OF(UI_ButtonProps, __VA_ARGS__))
+#define UI_SLIDER(...)    ui_slider_create(ui_parent,   &UI_PROPS_OF(UI_SliderProps, __VA_ARGS__))
+#define UI_BAR(...)       ui_bar_create(ui_parent,      &UI_PROPS_OF(UI_BarProps, __VA_ARGS__))
+#define UI_SWITCH(...)    ui_switch_create(ui_parent,   &UI_PROPS_OF(UI_SwitchProps, __VA_ARGS__))
+#define UI_CHECKBOX(...)  ui_checkbox_create(ui_parent, &UI_PROPS_OF(UI_CheckboxProps, __VA_ARGS__))
+#define UI_ARC(...)       ui_arc_create(ui_parent,      &UI_PROPS_OF(UI_ArcProps, __VA_ARGS__))
+#define UI_DROPDOWN(...)  ui_dropdown_create(ui_parent, &UI_PROPS_OF(UI_DropdownProps, __VA_ARGS__))
+#define UI_ROLLER(...)    ui_roller_create(ui_parent,   &UI_PROPS_OF(UI_RollerProps, __VA_ARGS__))
+#define UI_IMAGE(...)     ui_image_create(ui_parent,    &UI_PROPS_OF(UI_ImageProps, __VA_ARGS__))
+#define UI_SPINNER(...)   ui_spinner_create(ui_parent,  &UI_PROPS_OF(UI_SpinnerProps, __VA_ARGS__))
+#define UI_TEXTAREA(...)  ui_textarea_create(ui_parent, &UI_PROPS_OF(UI_TextareaProps, __VA_ARGS__))
+#define UI_SPACER(...)    ui_spacer_create(ui_parent,   &UI_PROPS_OF(UI_SpacerProps, __VA_ARGS__))
+#define UI_ROW(...)       ui_row_create(ui_parent,      &UI_PROPS_OF(UI_RowProps, __VA_ARGS__))
 
-/* 容器型组件：后面跟 `{ ... }`，块内的 `_cont` 是它们的内容区 */
-#define UI_CARD(...)      UI_WITH(ui_card_create(_cont,     &UI_PROPS_OF(UI_CardProps, __VA_ARGS__)))
-#define UI_TITLEBAR(...)  UI_WITH(ui_titlebar_create(_cont, &UI_PROPS_OF(UI_TitleBarProps, __VA_ARGS__)))
+/* 容器型组件：后面跟 `{ ... }`，块内的 `ui_parent` 是它们的内容区 */
+#define UI_CARD(...)      UI_WITH(ui_card_create(ui_parent,     &UI_PROPS_OF(UI_CardProps, __VA_ARGS__)))
+#define UI_TITLEBAR(...)  UI_WITH(ui_titlebar_create(ui_parent, &UI_PROPS_OF(UI_TitleBarProps, __VA_ARGS__)))
 
 #ifdef __cplusplus
 } /*extern "C"*/

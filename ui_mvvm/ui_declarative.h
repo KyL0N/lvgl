@@ -4,8 +4,8 @@
  *
  * 设计要点
  * --------
- * 1. 每个容器宏打开一个 C 语言块作用域，并在其中声明一个新的 `_cont` 变量指向
- *    刚创建的容器。内层宏在展开时自然引用到"当前作用域"的 `_cont`，从而得到
+ * 1. 每个容器宏打开一个 C 语言块作用域，并在其中声明一个新的 `ui_parent` 变量指向
+ *    刚创建的容器。内层宏在展开时自然引用到"当前作用域"的 `ui_parent`，从而得到
  *    隐式父指针，缩进即 UI 树。
  * 2. 实现只依赖 C99 的三个特性：for 语句内声明变量、复合字面量、指定初始化器。
  *    并不需要 GCC 的语句块表达式 `({...})`（仅可选的 `UI_NEW()` 需要），
@@ -20,7 +20,7 @@
  *     UI_VBOX(.pad = 16, .gap = 8, .w = UI_FILL, .h = UI_FILL) {
  *         UI_LABEL(.text = "标题", .font = &lv_font_montserrat_14);
  *         UI_HBOX(.gap = 8) {
- *             UI_LABEL(.subject = &temp_subject, .fmt = "%d °C");
+ *             UI_LABEL(.bind = &temp_subject, .fmt = "%d °C");
  *             UI_BUTTON(.text = "刷新", .on_click = on_refresh);
  *         }
  *     }
@@ -49,7 +49,7 @@ extern "C" {
  *********************/
 
 /**
- * 嵌套的容器宏会在内层块作用域重新声明 `_cont`，这会触发 `-Wshadow`。
+ * 嵌套的容器宏会在内层块作用域重新声明 `ui_parent`，这会触发 `-Wshadow`。
  * 变量遮蔽是本 DSL 的实现基础（正是它带来了隐式父指针），因此默认在包含本头文件
  * 的翻译单元里关闭该告警。若希望保留告警，请在包含前 `#define UI_KEEP_SHADOW_WARNING 1`。
  */
@@ -118,14 +118,19 @@ typedef void (*ui_init_cb_t)(lv_obj_t * obj, void * user_data);
     uint8_t             transparent;  /**< 强制背景全透明（bg_opa = 0） */                    \
     uint8_t             clickable;    /**< 强制可点击 */                                      \
     uint8_t             no_scroll;    /**< 禁止滚动 */                                        \
-    /** v-show：状态**等于** show_if_eq 时显示，否则隐藏。                                     \
-     *  注意 show_if_eq 不填就是 0，也就是"状态为 0 时才显示"。                                \
-     *  想表达"为真时显示"必须写成 `.show_if = &s, .show_if_eq = 1`。 */                       \
+    /* --- 显示 / 可用性，按需要选一种写法 --- */                                            \
+    lv_subject_t *      show_when;    /**< v-show：状态非 0 时显示（最常用） */                \
+    lv_subject_t *      hide_when;    /**< v-show：状态非 0 时隐藏 */                         \
+    lv_subject_t *      disable_when; /**< 状态非 0 时置 DISABLED */                          \
+    /** 需要和具体值比较时用这一对。                                                          \
+     *  注意 show_if_eq 不填就是 0，即"状态为 0 时才显示"；                                    \
+     *  只是想表达"为真时显示"请用 .show_when。 */                                             \
     lv_subject_t *      show_if;                                                           \
     int32_t             show_if_eq;                                                        \
-    /** 等于 enable_if_eq 时可用，否则置 DISABLED。同样注意默认值是 0 */                        \
-    lv_subject_t *      enable_if;                                                         \
+    lv_subject_t *      enable_if;    /**< 等于 enable_if_eq 时可用，否则 DISABLED */          \
     int32_t             enable_if_eq;                                                      \
+    lv_subject_t *      disable_if;   /**< 等于 disable_if_eq 时 DISABLED */                  \
+    int32_t             disable_if_eq;                                                     \
     lv_obj_t **         ref;          /**< 逃生舱：把句柄写回给调用方 */                       \
     ui_init_cb_t        init;         /**< 创建后回调 */                                      \
     void *              init_ud;
@@ -146,8 +151,11 @@ typedef struct {
         .style = (p)->style, .hidden = (p)->hidden,             \
         .transparent = (p)->transparent,                        \
         .clickable = (p)->clickable, .no_scroll = (p)->no_scroll, \
+        .show_when = (p)->show_when, .hide_when = (p)->hide_when,   \
+        .disable_when = (p)->disable_when,                      \
         .show_if = (p)->show_if, .show_if_eq = (p)->show_if_eq, \
         .enable_if = (p)->enable_if, .enable_if_eq = (p)->enable_if_eq, \
+        .disable_if = (p)->disable_if, .disable_if_eq = (p)->disable_if_eq, \
         .ref = (p)->ref, .init = (p)->init, .init_ud = (p)->init_ud })
 
 /** 容器（Flex / 自由定位）属性 */
@@ -192,7 +200,7 @@ void ui_make_transparent(lv_obj_t * obj);
 
 #define UI__CAT2(a, b)      a##b
 #define UI__CAT(a, b)       UI__CAT2(a, b)
-/** 生成一个按行号唯一的局部变量名，避免除 `_cont` 之外的变量遮蔽 */
+/** 生成一个按行号唯一的局部变量名，避免除 `ui_parent` 之外的变量遮蔽 */
 #define UI__UNIQ(name)      UI__CAT(name, __LINE__)
 
 /**
@@ -207,11 +215,11 @@ void ui_make_transparent(lv_obj_t * obj);
         .ui_reserved_ = 0, __VA_ARGS__ }
 
 /**
- * DSL 的核心原语：进入一个块作用域，把 `_cont` 绑定到 `create_expr` 的结果。
+ * DSL 的核心原语：进入一个块作用域，把 `ui_parent` 绑定到 `create_expr` 的结果。
  *
- * `create_expr` 在 `UI__UNIQ(_ui_self_)` 的初始化式中求值，此时新的 `_cont`
+ * `create_expr` 在 `UI__UNIQ(_ui_self_)` 的初始化式中求值，此时新的 `ui_parent`
  * 尚未声明（C99 6.2.1p7：标识符的作用域始于其声明符结束之后），因此其中的
- * `_cont` 仍然指向外层容器 —— 这正是隐式父指针的来源。
+ * `ui_parent` 仍然指向外层容器 —— 这正是隐式父指针的来源。
  *
  * @warning 容器宏底层是一个 `for`，所以在 DSL 块里写 `break` / `continue`
  *          只会跳出这个块，**不会**作用到外层的真实循环上：
@@ -227,24 +235,24 @@ void ui_make_transparent(lv_obj_t * obj);
  */
 #define UI_WITH(create_expr)                                                        \
     for(lv_obj_t * UI__UNIQ(_ui_self_) = (create_expr),                             \
-        * _cont = UI__UNIQ(_ui_self_);                                              \
-        _cont != NULL;                                                              \
-        _cont = NULL)
+        * ui_parent = UI__UNIQ(_ui_self_);                                              \
+        ui_parent != NULL;                                                              \
+        ui_parent = NULL)
 
 /** 以某个已存在的控件作为根，开始一棵声明式 UI 树 */
 #define UI_SCREEN(scr)      UI_WITH((lv_obj_t *)(scr))
 #define UI_MOUNT(parent)    UI_WITH((lv_obj_t *)(parent))
 
 /** 容器 */
-#define UI_BOX(...)         UI_WITH(ui_box_create(_cont, &UI_PROPS_OF(UI_ContainerProps, __VA_ARGS__)))
-#define UI_VBOX(...)        UI_WITH(ui_vbox_create(_cont, &UI_PROPS_OF(UI_ContainerProps, __VA_ARGS__)))
-#define UI_HBOX(...)        UI_WITH(ui_hbox_create(_cont, &UI_PROPS_OF(UI_ContainerProps, __VA_ARGS__)))
+#define UI_BOX(...)         UI_WITH(ui_box_create(ui_parent, &UI_PROPS_OF(UI_ContainerProps, __VA_ARGS__)))
+#define UI_VBOX(...)        UI_WITH(ui_vbox_create(ui_parent, &UI_PROPS_OF(UI_ContainerProps, __VA_ARGS__)))
+#define UI_HBOX(...)        UI_WITH(ui_hbox_create(ui_parent, &UI_PROPS_OF(UI_ContainerProps, __VA_ARGS__)))
 
 /** 当前作用域内的控件句柄（逃生舱，尽量少用） */
-#define UI_SELF             _cont
+#define UI_SELF             ui_parent
 
 /** 把当前控件句柄保存到变量（逃生舱） */
-#define UI_KEEP(var)        do { (var) = _cont; } while(0)
+#define UI_KEEP(var)        do { (var) = ui_parent; } while(0)
 
 #if defined(__GNUC__) || defined(__clang__)
 /**
@@ -272,7 +280,7 @@ void ui_make_transparent(lv_obj_t * obj);
  *       }
  *   }
  *
- *   // 调用点（父容器由 _cont 隐式传入）
+ *   // 调用点（父容器由 ui_parent 隐式传入）
  *   UI_USE(StatCard, .title = "CPU", .value = &cpu_subject);
  *--------------------------------------------------------------------------*/
 
@@ -282,11 +290,11 @@ void ui_make_transparent(lv_obj_t * obj);
     struct NAME##_props
 
 /**
- * 定义/声明组件函数。函数内可直接使用 `_cont` 与 `props`。
+ * 定义/声明组件函数。函数内可直接使用 `ui_parent` 与 `props`。
  * 文件内私有的组件写成 `static UI_COMPONENT(Name) { ... }`。
  */
 #define UI_COMPONENT(NAME)                                                          \
-    void NAME(lv_obj_t * _cont, NAME##_props_t props)
+    void NAME(lv_obj_t * ui_parent, NAME##_props_t props)
 
 /**
  * 在 DSL 中调用组件。
@@ -294,24 +302,24 @@ void ui_make_transparent(lv_obj_t * obj);
  *       因此至少要传一个属性；不需要任何属性的子树请用 `UI_FRAGMENT`。
  */
 #define UI_USE(NAME, ...)                                                           \
-    NAME(_cont, (NAME##_props_t) {                                                  \
+    NAME(ui_parent, (NAME##_props_t) {                                                  \
         __VA_ARGS__ })
 
 /**
  * 片段（fragment）：一段可以被 `UI_IF` / 路由等按需重建的子树。
- * 函数内可直接使用 `_cont`，并通过 `ui_ctx` 拿到用户上下文。
+ * 函数内可直接使用 `ui_parent`，并通过 `ui_ctx` 拿到用户上下文。
  * 文件内私有的片段写成 `static UI_FRAGMENT(name) { ... }`。
  */
 typedef void (*ui_render_cb_t)(lv_obj_t * parent, void * user_data);
 
 #define UI_FRAGMENT(NAME)                                                           \
-    void NAME(lv_obj_t * _cont, void * ui_ctx UI_MAYBE_UNUSED)
+    void NAME(lv_obj_t * ui_parent, void * ui_ctx UI_MAYBE_UNUSED)
 
 /** 列表项渲染函数，配合 `UI_FOR` 使用。可用 `index` 取当前下标 */
 typedef void (*ui_item_render_cb_t)(lv_obj_t * parent, uint32_t index, void * user_data);
 
 #define UI_ITEM(NAME)                                                               \
-    void NAME(lv_obj_t * _cont, uint32_t index UI_MAYBE_UNUSED, void * ui_ctx UI_MAYBE_UNUSED)
+    void NAME(lv_obj_t * ui_parent, uint32_t index UI_MAYBE_UNUSED, void * ui_ctx UI_MAYBE_UNUSED)
 
 #ifdef __cplusplus
 } /*extern "C"*/

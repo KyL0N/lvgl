@@ -37,6 +37,11 @@ extern "C" {
 #define UI_COMPUTED_MAX_SRC 8
 #endif
 
+/** 单个 `UI_MATCH` 支持的最大分支数 */
+#ifndef UI_MATCH_MAX_CASES
+#define UI_MATCH_MAX_CASES 8
+#endif
+
 /**********************
  *      TYPEDEFS
  **********************/
@@ -72,8 +77,32 @@ typedef struct {
     uint8_t             incremental; /**< 1 = 只增删差量（适用于尾部追加/弹出的列表） */
 } UI_ForProps;
 
+/** UI_MATCH 挂载点的参数 */
+typedef struct {
+    UI_COMMON_FIELDS
+    void * user_data;   /**< 透传给各分支的片段函数 */
+} UI_MatchProps;
+
+/**
+ * UI_MATCH 的构建期上下文。由宏在栈上创建，`UI_CASE` 往里登记分支，
+ * 块结束时一次性注册 Observer。使用者不需要直接接触它。
+ */
+typedef struct {
+    lv_obj_t *     mount;
+    lv_subject_t * subject;
+    void *         user_data;
+    uint32_t       count;
+    int32_t        values[UI_MATCH_MAX_CASES];
+    ui_render_cb_t renders[UI_MATCH_MAX_CASES];
+    ui_render_cb_t default_render;
+} ui_match_builder_t;
+
 /** 计算属性的计算函数 */
 typedef void (*ui_compute_cb_t)(lv_subject_t * out, lv_subject_t ** src, uint32_t src_cnt, void * user_data);
+
+/** 常见的整数计算属性：直接拿值、直接返回值，不用碰 subject API */
+typedef int32_t (*ui_compute2_int_cb_t)(int32_t a, int32_t b);
+typedef int32_t (*ui_compute3_int_cb_t)(int32_t a, int32_t b, int32_t c);
 
 /**
  * 计算属性的句柄。由调用方持有（通常是 ViewModel 里的静态变量），
@@ -91,6 +120,11 @@ typedef struct {
     ui_compute_cb_t  cb;
     void *           user_data;
     uint8_t          initializing;              /**< 订阅期间屏蔽回调，见 ui_computed_init() */
+    /** UI_COMPUTED_INT2/3 用：函数指针不能存进 void*（ISO C 不允许两者互转） */
+    union {
+        ui_compute2_int_cb_t f2;
+        ui_compute3_int_cb_t f3;
+    } int_fn;
 } ui_computed_t;
 
 /**********************
@@ -105,6 +139,12 @@ lv_obj_t * ui_for_create(lv_obj_t * parent, const UI_ForProps * p);
 
 /** 强制重建某个 v-for 挂载点的全部子项（数据内容变了但长度没变时使用） */
 void ui_for_refresh(lv_obj_t * mount);
+
+/* UI_MATCH 的三个内部函数，由宏调用 */
+ui_match_builder_t ui_match_begin(lv_obj_t * parent, lv_subject_t * subject, const UI_MatchProps * p);
+void ui_match_case(ui_match_builder_t * b, int32_t value, ui_render_cb_t render);
+void ui_match_default(ui_match_builder_t * b, ui_render_cb_t render);
+void ui_match_end(ui_match_builder_t * b);
 
 /**
  * 初始化一个计算属性。
@@ -121,6 +161,12 @@ void ui_computed_init(ui_computed_t * c, lv_subject_t * out, ui_compute_cb_t cb,
 /** 解除计算属性的订阅 */
 void ui_computed_deinit(ui_computed_t * c);
 
+/** `UI_COMPUTED_INT2` / `UI_COMPUTED_INT3` 的实现，一般用宏而不直接调用 */
+void ui_computed_init_int2(ui_computed_t * c, lv_subject_t * out, ui_compute2_int_cb_t fn,
+                           lv_subject_t * a, lv_subject_t * b);
+void ui_computed_init_int3(ui_computed_t * c, lv_subject_t * out, ui_compute3_int_cb_t fn,
+                           lv_subject_t * a, lv_subject_t * b, lv_subject_t * c_src);
+
 /** 从计算函数里读取第 idx 个源状态的整数值 */
 int32_t ui_src_int(lv_subject_t ** src, uint32_t idx);
 
@@ -134,39 +180,66 @@ const char * ui_src_string(lv_subject_t ** src, uint32_t idx);
 /*--------------------------------
  * v-show：只切换显示/隐藏，不销毁节点
  *--------------------------------*/
-#define UI_SHOW_IF_EQ(subject, ref)  lv_obj_bind_flag_if_not_eq(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
-#define UI_SHOW_IF_NE(subject, ref)  lv_obj_bind_flag_if_eq(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
-#define UI_SHOW_IF_GT(subject, ref)  lv_obj_bind_flag_if_le(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
-#define UI_SHOW_IF_GE(subject, ref)  lv_obj_bind_flag_if_lt(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
-#define UI_SHOW_IF_LT(subject, ref)  lv_obj_bind_flag_if_ge(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
-#define UI_SHOW_IF_LE(subject, ref)  lv_obj_bind_flag_if_gt(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
-#define UI_HIDE_IF_EQ(subject, ref)  lv_obj_bind_flag_if_eq(_cont, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_SHOW_IF_EQ(subject, ref)  lv_obj_bind_flag_if_not_eq(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_SHOW_IF_NE(subject, ref)  lv_obj_bind_flag_if_eq(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_SHOW_IF_GT(subject, ref)  lv_obj_bind_flag_if_le(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_SHOW_IF_GE(subject, ref)  lv_obj_bind_flag_if_lt(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_SHOW_IF_LT(subject, ref)  lv_obj_bind_flag_if_ge(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_SHOW_IF_LE(subject, ref)  lv_obj_bind_flag_if_gt(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
+#define UI_HIDE_IF_EQ(subject, ref)  lv_obj_bind_flag_if_eq(ui_parent, (subject), LV_OBJ_FLAG_HIDDEN, (ref))
 
 /*--------------------------------
  * 状态（state）绑定
  *--------------------------------*/
-#define UI_ENABLE_IF_EQ(subject, ref) lv_obj_bind_state_if_not_eq(_cont, (subject), LV_STATE_DISABLED, (ref))
-#define UI_DISABLE_IF_EQ(subject, ref) lv_obj_bind_state_if_eq(_cont, (subject), LV_STATE_DISABLED, (ref))
-#define UI_STATE_IF_EQ(state, subject, ref) lv_obj_bind_state_if_eq(_cont, (subject), (state), (ref))
-#define UI_FLAG_IF_EQ(flag, subject, ref) lv_obj_bind_flag_if_eq(_cont, (subject), (flag), (ref))
+#define UI_ENABLE_IF_EQ(subject, ref) lv_obj_bind_state_if_not_eq(ui_parent, (subject), LV_STATE_DISABLED, (ref))
+#define UI_DISABLE_IF_EQ(subject, ref) lv_obj_bind_state_if_eq(ui_parent, (subject), LV_STATE_DISABLED, (ref))
+#define UI_STATE_IF_EQ(state, subject, ref) lv_obj_bind_state_if_eq(ui_parent, (subject), (state), (ref))
+#define UI_FLAG_IF_EQ(flag, subject, ref) lv_obj_bind_flag_if_eq(ui_parent, (subject), (flag), (ref))
 
 /*--------------------------------
  * 文本 / 样式绑定
  *--------------------------------*/
-#define UI_BIND_TEXT(subject, fmt)   lv_label_bind_text(_cont, (subject), (fmt))
-#define UI_BIND_CHECKED(subject)     lv_obj_bind_checked(_cont, (subject))
-#define UI_BIND_STYLE(style, sel, subject, ref) lv_obj_bind_style(_cont, (style), (sel), (subject), (ref))
+#define UI_BIND_TEXT(subject, fmt)   lv_label_bind_text(ui_parent, (subject), (fmt))
+#define UI_BIND_CHECKED(subject)     lv_obj_bind_checked(ui_parent, (subject))
+#define UI_BIND_STYLE(style, sel, subject, ref) lv_obj_bind_style(ui_parent, (style), (sel), (subject), (ref))
 
 /*--------------------------------
  * v-if / v-for
  *--------------------------------*/
-#define UI_IF(...)   ui_if_create(_cont,  &UI_PROPS_OF(UI_IfProps, __VA_ARGS__))
-#define UI_FOR(...)  ui_for_create(_cont, &UI_PROPS_OF(UI_ForProps, __VA_ARGS__))
+#define UI_IF(...)   ui_if_create(ui_parent,  &UI_PROPS_OF(UI_IfProps, __VA_ARGS__))
+#define UI_FOR(...)  ui_for_create(ui_parent, &UI_PROPS_OF(UI_ForProps, __VA_ARGS__))
+
+/*--------------------------------
+ * UI_MATCH：一个状态 -> 多个分支，像 switch 一样写
+ *
+ *   UI_MATCH(&vm_probe_state, .grow = 1) {
+ *       UI_CASE(UI_ASYNC_IDLE,    probe_idle_view)
+ *       UI_CASE(UI_ASYNC_LOADING, probe_loading_view)
+ *       UI_CASE(UI_ASYNC_OK,      probe_result_view)
+ *       UI_DEFAULT(probe_error_view)
+ *   }
+ *
+ * 相比写 N 个 UI_IF：只占一个挂载点、分支互斥一目了然、
+ * 而且同样只在"命中的分支变了"时才重建子树。
+ *--------------------------------*/
+#define UI_MATCH(subject_ptr, ...)                                                  \
+    for(ui_match_builder_t UI__UNIQ(_ui_mb_) =                                      \
+            ui_match_begin(ui_parent, (subject_ptr),                                \
+                           &UI_PROPS_OF(UI_MatchProps, __VA_ARGS__)),               \
+        * ui_match_ = &UI__UNIQ(_ui_mb_);                                           \
+        ui_match_ != NULL;                                                          \
+        ui_match_end(ui_match_), ui_match_ = NULL)
+
+/** 一个分支：状态等于 value 时渲染 render 片段 */
+#define UI_CASE(value, render)   ui_match_case(ui_match_, (value), (render));
+
+/** 兜底分支：所有 UI_CASE 都没命中时渲染 */
+#define UI_DEFAULT(render)       ui_match_default(ui_match_, (render));
 
 /*--------------------------------
  * watch：状态变化时执行副作用；观察者的生命周期跟随当前控件
  *--------------------------------*/
-#define UI_WATCH(subject, cb, ud)    lv_subject_add_observer_obj((subject), (cb), _cont, (ud))
+#define UI_WATCH(subject, cb, ud)    lv_subject_add_observer_obj((subject), (cb), ui_parent, (ud))
 
 /*--------------------------------
  * computed：可变参数写法，源状态个数自动推导
@@ -186,6 +259,42 @@ const char * ui_src_string(lv_subject_t ** src, uint32_t idx);
 /** 与规格书中的命名保持一致的别名 */
 #define UI_COMPUTED_2(handle, out, cb, a, b)     ui_computed_init((handle), (out), (cb), NULL, 2, (a), (b))
 #define UI_COMPUTED_3(handle, out, cb, a, b, c)  ui_computed_init((handle), (out), (cb), NULL, 3, (a), (b), (c))
+
+/**
+ * 整数计算属性的简写：计算函数直接收值、直接返回值。
+ *
+ *   static int32_t total(int32_t qty, int32_t price) { return qty * price; }
+ *   UI_COMPUTED_INT2(&h, &vm_total, total, &vm_qty, &vm_price);
+ */
+#define UI_COMPUTED_INT2(handle, out, fn, a, b)                                     \
+    ui_computed_init_int2((handle), (out), (fn), (a), (b))
+#define UI_COMPUTED_INT3(handle, out, fn, a, b, c)                                  \
+    ui_computed_init_int3((handle), (out), (fn), (a), (b), (c))
+
+/*--------------------------------
+ * ViewModel 状态声明：省掉字符串 subject 的缓冲区样板
+ *
+ *   UI_SUBJECT_INT(vm_cpu);                    // 定义
+ *   UI_SUBJECT_STRING(vm_health, 48);
+ *   ...
+ *   UI_SUBJECT_INT_INIT(vm_cpu, 0);            // 在 vm_init() 里初始化
+ *   UI_SUBJECT_STRING_INIT(vm_health, "unknown");
+ *
+ * 需要在别的文件里访问时用 UI_SUBJECT_EXTERN(vm_cpu)。
+ *--------------------------------*/
+#define UI_SUBJECT_INT(name)            lv_subject_t name
+#define UI_SUBJECT_INT_INIT(name, v)    lv_subject_init_int(&(name), (v))
+
+#define UI_SUBJECT_STRING(name, size)                                               \
+    lv_subject_t name;                                                              \
+    static char name##_buf_[size];                                                  \
+    static char name##_prev_buf_[size]
+
+#define UI_SUBJECT_STRING_INIT(name, initial)                                       \
+    lv_subject_init_string(&(name), name##_buf_, name##_prev_buf_,                  \
+                           sizeof(name##_buf_), (initial))
+
+#define UI_SUBJECT_EXTERN(name)         extern lv_subject_t name
 
 #ifdef __cplusplus
 } /*extern "C"*/

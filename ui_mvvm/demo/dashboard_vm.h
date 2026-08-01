@@ -41,7 +41,8 @@ extern lv_subject_t vm_page;          /**< int: dashboard_page_t */
 /* ---- 指标 ---- */
 extern lv_subject_t vm_cpu;           /**< int: 0..100 */
 extern lv_subject_t vm_mem;           /**< int: 0..100 */
-extern lv_subject_t vm_health;        /**< string: 由 cpu/mem 计算得到的健康度描述 */
+extern lv_subject_t vm_load;          /**< int: 计算属性，max(cpu, mem) */
+extern lv_subject_t vm_health;        /**< string: 计算属性，健康度描述 */
 
 /* ---- 异步任务 ---- */
 extern lv_subject_t vm_probe_state;   /**< int: ui_async_state_t */
