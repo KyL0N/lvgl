@@ -821,12 +821,109 @@ static void test_computed_int2(void)
     lv_subject_deinit(&total);
 }
 
-/* ---- 18. 完整示例页面 ---- */
+/* ---- 18. 多分辨率：屏幕尺寸即状态 ---- */
+static int compact_renders;
+static int wide_renders;
+
+static UI_FRAGMENT(compact_layout) { compact_renders++; UI_LABEL(.text = "COMPACT"); }
+static UI_FRAGMENT(wide_layout)    { wide_renders++;    UI_LABEL(.text = "WIDE"); }
+
+static void test_responsive(void)
+{
+    printf("test_responsive\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_display_t * disp = lv_display_get_default();
+    lv_display_set_resolution(disp, 320, 480);          /* 先切到小屏 */
+    ui_responsive_init(disp);
+    ui_responsive_set_design_width(320);                /* 设计稿按 320 画的 */
+
+    CHECK_INT(lv_subject_get_int(&ui_screen_w), 320);
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_XS);
+    CHECK_INT(lv_subject_get_int(&ui_screen_is_narrow), 1);
+    CHECK_INT(lv_subject_get_int(&ui_screen_is_wide), 0);
+    CHECK_INT(lv_subject_get_int(&ui_screen_landscape), 0);
+
+    /* 设计稿 = 实际宽度 -> 1:1 */
+    CHECK_INT(UI_SP(16), 16);
+    CHECK_INT(UI_VW(50), 160);
+    CHECK_INT(UI_VH(25), 120);
+    CHECK_INT(UI_RV(4, 8, 12, 16), 4);                  /* XS 档 */
+
+    compact_renders = 0;
+    wide_renders = 0;
+
+    lv_obj_t * sidebar = NULL;
+    lv_obj_t * stack = NULL;
+    UI_MOUNT(scr) {
+        UI_VBOX() {
+            /* 实时：窄屏隐藏侧栏，不需要重建 */
+            UI_LABEL(.text = "sidebar", .show_when = &ui_screen_is_wide, .ref = &sidebar);
+
+            /* 实时：方向随屏幕宽度翻转 */
+            UI_STACK(.breakpoint = UI_SCREEN_MD, .ref = &stack) {
+                UI_LABEL(.text = "a");
+                UI_LABEL(.text = "b");
+            }
+
+            /* 重建：整块布局按档位切换 */
+            UI_MATCH(&ui_screen_class) {
+                UI_CASE(UI_SCREEN_XS, compact_layout)
+                UI_CASE(UI_SCREEN_SM, compact_layout)
+                UI_DEFAULT(wide_layout)
+            }
+        }
+    }
+
+    CHECK(lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN), "sidebar should hide on a narrow screen");
+    CHECK_INT(lv_obj_get_style_flex_flow(stack, LV_PART_MAIN), LV_FLEX_FLOW_COLUMN);
+    CHECK_INT(compact_renders, 1);
+    CHECK_INT(wide_renders, 0);
+
+    /* ---- 换成大屏：所有东西都应当自己跟上 ---- */
+    lv_display_set_resolution(disp, 1280, 720);
+
+    CHECK_INT(lv_subject_get_int(&ui_screen_w), 1280);
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_LG);
+    CHECK_INT(lv_subject_get_int(&ui_screen_is_wide), 1);
+    CHECK_INT(lv_subject_get_int(&ui_screen_landscape), 1);
+
+    CHECK(!lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN), "sidebar should appear on a wide screen");
+    CHECK_INT(lv_obj_get_style_flex_flow(stack, LV_PART_MAIN), LV_FLEX_FLOW_ROW);
+    CHECK_INT(wide_renders, 1);                         /* 布局块被重建了 */
+
+    /* 等比缩放跟着走：1280/320 = 4 倍 */
+    CHECK_INT(ui_responsive_get_scale(), 4000);
+    CHECK_INT(UI_SP(16), 64);
+    CHECK_INT(UI_VW(50), 640);
+    CHECK_INT(UI_RV(4, 8, 12, 16), 16);                 /* 现在是 LG 档 */
+
+    /* ---- 中间档 + 自定义断点 ---- */
+    lv_display_set_resolution(disp, 800, 600);
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_MD);
+    CHECK_INT(UI_RV(4, 8, 12, 16), 12);
+
+    ui_responsive_set_breakpoints(400, 600, 900);       /* 改断点后 800 落在 MD */
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_MD);
+    ui_responsive_set_breakpoints(400, 600, 700);       /* 现在 800 >= 700 -> LG */
+    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_LG);
+
+    /* 竖屏（旋转）也走同一条路径 */
+    lv_display_set_resolution(disp, 480, 800);
+    CHECK_INT(lv_subject_get_int(&ui_screen_landscape), 0);
+
+    ui_responsive_deinit();
+    lv_display_set_resolution(disp, 240, 320);          /* 恢复，免得影响后续用例 */
+}
+
+/* ---- 19. 完整示例页面 ---- */
 static void test_dashboard_demo(void)
 {
     printf("test_dashboard_demo\n");
     lv_obj_t * scr = fresh_screen();
 
+    ui_responsive_init(NULL);
+    ui_responsive_set_design_width(320);
     dashboard_vm_init();
     dashboard_create(scr);
 
@@ -856,6 +953,7 @@ static void test_dashboard_demo(void)
     CHECK_STR(lv_subject_get_string(&vm_health), "OK (peak 10%)");
 
     dashboard_vm_deinit();
+    ui_responsive_deinit();
 }
 
 /**********************
@@ -890,6 +988,7 @@ int main(void)
     test_match();
     test_when_props();
     test_computed_int2();
+    test_responsive();
     test_dashboard_demo();
 
     ui_async_deinit();

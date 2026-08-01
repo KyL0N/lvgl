@@ -31,6 +31,7 @@ add_library(ui_mvvm STATIC
   ${UI_MVVM_DIR}/ui_declarative.c
   ${UI_MVVM_DIR}/ui_widgets.c
   ${UI_MVVM_DIR}/ui_reactive.c
+  ${UI_MVVM_DIR}/ui_responsive.c
   ${UI_MVVM_DIR}/ui_linux_async.c)
 
 target_include_directories(ui_mvvm PUBLIC ${UI_MVVM_DIR})

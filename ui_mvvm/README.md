@@ -30,7 +30,7 @@ UI_CARD(.title = "CPU") {
 /* 没有控制器，没有句柄。lv_subject_set_int(&vm_cpu, 42) 就是全部 */
 ```
 
-这是一个**纯 add-on 层**：不修改 LVGL 一行代码，四个头文件加四个 `.c` 拷进工程即可用。
+这是一个**纯 add-on 层**：不修改 LVGL 一行代码，五个头文件加五个 `.c` 拷进工程即可用。
 
 ## 五分钟上手
 
@@ -87,6 +87,18 @@ UI_MATCH(&vm_state) {                                    // 一个状态 -> 多�
 UI_FOR(.count = &vm_log_count, .item_render = log_item); // 列表：只维护条数
 ```
 
+**屏幕尺寸也是状态**，所以多分辨率适配用的是同一套写法：
+
+```c
+ui_responsive_init(NULL);
+ui_responsive_set_design_width(320);            // 设计稿按 320 宽画的
+
+UI_GAUGE(.hide_when = &ui_screen_is_narrow);    // 小屏自动省掉
+UI_STACK(.breakpoint = UI_SCREEN_SM) { ... }    // 窄屏竖排、宽屏横排，旋转实时翻转
+UI_VBOX(.pad = UI_RV(8, 12, 16, 24),            // 按档位取值
+        .gap = UI_SP(12)) { ... }               // 按设计稿等比缩放
+```
+
 ### 一个完整的可运行文件
 
 ```c
@@ -117,7 +129,7 @@ void my_screen(lv_obj_t * scr)
 ```
 
 点一下按钮，label 和 bar 一起更新 —— 中间没有任何胶水代码。
-接下来看 [四大模块](#四大模块) 了解每一层的细节。
+接下来看 [五大模块](#五大模块) 了解每一层的细节。
 
 ### 从 LVGL 原生写法迁移
 
@@ -135,7 +147,7 @@ void my_screen(lv_obj_t * scr)
 
 - [五分钟上手](#五分钟上手)
 - [快速开始](#快速开始)
-- [四大模块](#四大模块)
+- [五大模块](#五大模块)
 - [MVVM 分层](#mvvm-分层)
 - [实测结论](#实测结论)
 - [权衡与局限](#权衡与局限)
@@ -159,14 +171,15 @@ cmake --build build/ui_mvvm -j
 ui_mvvm/
 ├── ui_declarative.h/.c    ① 声明式 DSL 与父子树挂载
 ├── ui_widgets.h/.c        ② C99 指定初始化器组件模型
-├── ui_reactive.h/.c       ③ 响应式控制指令集（v-show / v-if / v-for / computed）
-├── ui_linux_async.h/.c    ④ 多线程异步支持
+├── ui_reactive.h/.c       ③ 响应式控制指令集（v-show / v-if / v-for / match / computed）
+├── ui_responsive.h/.c     ④ 多分辨率适配（屏幕尺寸即状态）
+├── ui_linux_async.h/.c    ⑤ 多线程异步支持
 ├── ui_mvvm.h              总入口
 ├── demo/                  完整 MVVM 示例 + 自定义控件模板样板
-└── test/ui_mvvm_test.c    无显示器自检（99 项断言）
+└── test/ui_mvvm_test.c    无显示器自检（128 项断言）
 ```
 
-## 四大模块
+## 五大模块
 
 ### ① 声明式 DSL（`ui_declarative.h`）
 
@@ -351,7 +364,72 @@ UI_COMPUTED(&health_handle, &vm_health, compute_health, &vm_cpu, &vm_mem);
 另外，LVGL 的 `lv_subject_add_observer_obj()` **在注册时就会回调一次**，
 所以 `UI_IF` / `UI_FOR` 在建树过程中就渲染好了初始状态，不需要额外的"首次渲染"步骤。
 
-### ④ 异步支持（`ui_linux_async.h`）
+### ④ 多分辨率适配（`ui_responsive.h`）
+
+思路很简单：**屏幕尺寸本身就是一种状态**。把它做成 `lv_subject_t` 之后，
+响应式布局不需要任何新机制 —— 前面那套 `.show_when` / `UI_MATCH` / `UI_COMPUTED`
+直接就能用，而且屏幕旋转、`lv_display_set_resolution()` 都会自动生效。
+
+```c
+ui_responsive_init(NULL);              /* 跟踪默认显示器 */
+ui_responsive_set_design_width(320);   /* 设计稿是按 320 宽画的 */
+```
+
+之后这些状态会随分辨率/旋转自动更新，可以像任何别的状态一样绑定：
+
+| 状态 | 类型 | 说明 |
+|---|---|---|
+| `ui_screen_w` / `ui_screen_h` | int | 当前分辨率 |
+| `ui_screen_class` | int | 档位 XS/SM/MD/LG（默认断点 480/768/1024） |
+| `ui_screen_landscape` | int | 1 = 横屏 |
+| `ui_screen_is_wide` | int | 档位 >= MD，配 `.show_when` 用 |
+| `ui_screen_is_narrow` | int | 档位 <= SM，配 `.hide_when` 用 |
+
+```c
+/* 窄屏自动省掉次要元素 —— 实时，不用重建 */
+UI_GAUGE(.bind = &vm_load, .hide_when = &ui_screen_is_narrow);
+
+/* 方向随宽度翻转 —— 实时 */
+UI_STACK(.breakpoint = UI_SCREEN_SM, .gap = UI_SP(12)) {
+    UI_USE(StatCard, .title = "CPU", .value = &vm_cpu);
+    UI_USE(StatCard, .title = "MEM", .value = &vm_mem);
+}
+
+/* 整块布局按档位切换 —— 档位变了会重建 */
+UI_MATCH(&ui_screen_class) {
+    UI_CASE(UI_SCREEN_XS, compact_layout)
+    UI_CASE(UI_SCREEN_SM, compact_layout)
+    UI_DEFAULT(wide_layout)
+}
+```
+
+#### 尺寸单位怎么选
+
+这是最容易踩坑的地方，因为 **LVGL 的 `lv_pct()` 只支持宽高和对齐偏移，
+`pad` / `gap` / `radius` 都只吃绝对像素**。所以间距的相对化必须自己算：
+
+| 写法 | 相对于 | 分辨率变化时 | 适用 |
+|---|---|---|---|
+| `UI_PCT(n)` / `UI_FILL` | 父容器 | LVGL 自动重算 | 只能用于 `.w` / `.h` |
+| `UI_CONTENT` | 子内容 | LVGL 自动重算 | 只能用于 `.w` / `.h` |
+| `UI_DP(n)` | 屏幕 DPI | 需重建 | 触控热区、边框（物理尺寸恒定） |
+| `UI_SP(n)` | 设计稿宽度 | 需重建 | 间距、圆角、字号 |
+| `UI_VW(n)` / `UI_VH(n)` | 屏幕宽/高 | 需重建 | 间距 |
+| `UI_RV(a,b,c,d)` | 断点档位 | 需重建 | 任意，按档位给不同值 |
+
+**"需重建" 是关键区别**：`UI_SP()` 这类是普通函数调用，在建树那一刻就算成了绝对像素，
+之后屏幕变了它不会自己更新。想让它跟着变，把那段 UI 放进
+`UI_MATCH(&ui_screen_class)`，档位一变就整块重建。
+只是想显示/隐藏或改方向，用 `.show_when` / `UI_STACK`，那是实时的、不重建。
+
+```c
+UI_VBOX(.pad = UI_RV(8, 12, 16, 24),    /* 小屏 8px，大屏 24px */
+        .gap = UI_SP(12)) {              /* 设计稿 12px，按比例缩放 */
+    UI_BUTTON(.text = "OK", .w = UI_SP(110), .h = UI_DP(44));  /* 高度保证够手指点 */
+}
+```
+
+### ⑤ 异步支持（`ui_linux_async.h`）
 
 ```c
 static void fetch_work(ui_async_task_t * task) {     /* 工作线程 */
@@ -414,14 +492,14 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**99 项断言**覆盖建树、绑定、四个指令、异步全链路、自定义控件模板和示例页面，
+**128 项断言**覆盖建树、绑定、响应式指令、多分辨率、异步全链路、自定义控件模板和示例页面，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
 | 构建 | 结果 |
 |---|---|
 | `-Wall -Wextra` | 0 warning、0 error |
-| ASan + UBSan + LeakSan | 99/99 通过，无泄漏、无未定义行为 |
-| ThreadSanitizer | 99/99 通过，无数据竞争 |
+| ASan + UBSan + LeakSan | 128/128 通过，无泄漏、无未定义行为 |
+| ThreadSanitizer | 128/128 通过，无数据竞争 |
 
 TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程投递 50 次状态更新，
 同时主线程也在投递，用来确认队列在真实竞争下是干净的。
@@ -475,7 +553,15 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 12. **`UI_IF` / `UI_FOR` 的条件只支持整数状态。** 字符串/指针型状态需要先用
     `UI_COMPUTED` 派生出一个整数状态再用。
 
-13. **尚未覆盖的能力**：grid 布局、样式主题 token、`UI_IF` 切换的过渡动画、
+13. **`UI_SP` / `UI_VW` / `UI_RV` 是建树时求值的**，不是惰性单位。分辨率变化后
+    只有放在 `UI_MATCH(&ui_screen_class)` 里的部分会重建。根本原因是 LVGL 的
+    `lv_pct()` 只支持宽高与对齐偏移，`pad` / `gap` / `radius` 只吃绝对像素。
+
+14. **字体不参与缩放。** `UI_SP()` 能算出字号，但 LVGL 需要预先编译好的
+    `lv_font_t`，没法按比例生成。实际做法是按档位准备两三套字体，
+    用 `UI_RV()` 的思路选 `.font`。
+
+15. **尚未覆盖的能力**：grid 布局、样式主题 token、`UI_MATCH` 切换的过渡动画、
     与 `lv_translation`（`lv_tr()`）的集成、以及 `UI_FOR` 的节点复用池。
     这些都是纯增量工作，不影响现有 API。
 
@@ -561,6 +647,19 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 计算属性：`UI_COMPUTED` / `UI_COMPUTED_2` / `UI_COMPUTED_3` / `UI_COMPUTED_INT2` / `UI_COMPUTED_INT3`
 
 状态声明：`UI_SUBJECT_INT(_INIT)` `UI_SUBJECT_STRING(_INIT)` `UI_SUBJECT_EXTERN`
+
+### 多分辨率
+
+状态：`ui_screen_w` `ui_screen_h` `ui_screen_class` `ui_screen_landscape`
+`ui_screen_is_wide` `ui_screen_is_narrow`
+
+单位：`UI_PCT` `UI_FILL` `UI_CONTENT`（惰性，LVGL 自动重算）；
+`UI_DP` `UI_SP` `UI_VW` `UI_VH` `UI_RV`（建树时求值）
+
+容器：`UI_STACK(.breakpoint=, .reverse=)`；指令：`UI_SHOW_FROM` `UI_SHOW_UPTO`
+
+配置：`ui_responsive_init` `ui_responsive_deinit` `ui_responsive_set_breakpoints`
+`ui_responsive_set_design_width` `ui_responsive_set_scale`
 
 ### 异步
 

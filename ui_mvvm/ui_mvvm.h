@@ -19,6 +19,7 @@
 #include "ui_declarative.h"
 #include "ui_widgets.h"
 #include "ui_reactive.h"
+#include "ui_responsive.h"
 #include "ui_linux_async.h"
 
 #endif /*UI_MVVM_H*/

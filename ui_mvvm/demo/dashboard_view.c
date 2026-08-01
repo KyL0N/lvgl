@@ -7,6 +7,9 @@
  *   2. `.bind = &某状态` 表示"这里显示的值来自这个状态"，之后自动刷新。
  *   3. `.show_when` / `UI_MATCH` 决定什么时候显示什么，不需要手动增删控件。
  *
+ * 尺寸全部相对化：`UI_SP()` 按设计稿等比缩放，`UI_RV()` 按屏幕档位取值，
+ * `.hide_when = &ui_screen_is_narrow` 让小屏自动省掉次要元素。
+ *
  * 注意：LVGL 内置的 Montserrat 字体不含中文字形，因此界面文案用 ASCII，
  * 中文只出现在注释里。接入中文字库后把字符串换成中文即可。
  */
@@ -97,22 +100,25 @@ static UI_ITEM(log_item)
 
 static UI_FRAGMENT(overview_page)
 {
-    UI_VBOX(.gap = 12, .h = UI_FILL) {
+    UI_VBOX(.gap = UI_SP(12), .h = UI_FILL) {
 
-        UI_HBOX(.gap = 12) {
+        /* 窄屏时两张卡竖着叠，宽屏时并排 —— 旋转屏幕会实时翻转 */
+        UI_STACK(.breakpoint = UI_SCREEN_SM, .gap = UI_SP(12)) {
             UI_USE(StatCard, .title = "CPU", .value = &vm_cpu, .unit = "%", .accent = COLOR_ACCENT);
             UI_USE(StatCard, .title = "MEM", .value = &vm_mem, .unit = "%", .accent = COLOR_WARN);
         }
 
         /* 两个计算属性，界面只管显示 */
         UI_ROW(.label = "Health", .bind = &vm_health, .value_color = COLOR_MUTED);
-        UI_GAUGE(.bind = &vm_load, .max = 100, .knobless = 1, .w = 88, .h = 88,
-                 .indicator = COLOR_ACCENT, .align = LV_ALIGN_CENTER);
+        /* 尺寸按设计稿等比缩放；小屏上仪表盘直接不显示，省空间 */
+        UI_GAUGE(.bind = &vm_load, .max = 100, .knobless = 1,
+                 .w = UI_SP(88), .h = UI_SP(88), .indicator = COLOR_ACCENT,
+                 .hide_when = &ui_screen_is_narrow);
 
         UI_CARD(.title = "System probe", .bg = COLOR_PANEL, .title_color = COLOR_MUTED) {
 
             /* 探测中禁用按钮 —— 直接写成属性，不用再包一层 */
-            UI_BUTTON(.text = "Probe", .on_click = on_probe_clicked, .w = 110,
+            UI_BUTTON(.text = "Probe", .on_click = on_probe_clicked, .w = UI_SP(110),
                       .disable_if = &vm_probe_state, .disable_if_eq = UI_ASYNC_LOADING);
 
             /* 一个状态 -> 四种界面，像 switch 一样读，只占一个挂载点 */
@@ -139,9 +145,9 @@ static UI_FRAGMENT(settings_page)
         /* 自定义组合控件，用法和内建容器一样 */
         UI_PANEL(.title = "Display", .accent = COLOR_ACCENT) {
             UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
-                UI_LABEL(.text = "Brightness", .w = 110);
+                UI_LABEL(.text = "Brightness", .w = UI_SP(110));
                 UI_SLIDER(.bind = &vm_brightness, .min = 0, .max = 100, .grow = 1);
-                UI_LABEL(.bind = &vm_brightness, .fmt = "%d%%", .w = 48, .color = COLOR_MUTED);
+                UI_LABEL(.bind = &vm_brightness, .fmt = "%d%%", .w = UI_SP(48), .color = COLOR_MUTED);
             }
             UI_HBOX(.gap = 8, .cross_align = LV_FLEX_ALIGN_CENTER) {
                 UI_LABEL(.text = "Dark mode", .grow = 1);
@@ -168,7 +174,7 @@ static UI_FRAGMENT(settings_page)
 void dashboard_create(lv_obj_t * parent)
 {
     UI_MOUNT(parent) {
-        UI_VBOX(.w = UI_FILL, .h = UI_FILL, .pad = 12, .gap = 12, .bg = COLOR_BG) {
+        UI_VBOX(.w = UI_FILL, .h = UI_FILL, .pad = UI_RV(8, 12, 16, 24), .gap = UI_SP(12), .bg = COLOR_BG) {
 
             UI_TITLEBAR(.title = "Device Dashboard") {
                 /* 点击即写状态，没有事件回调也没有句柄 */

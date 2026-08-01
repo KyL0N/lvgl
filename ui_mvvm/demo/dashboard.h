@@ -15,6 +15,8 @@ extern "C" {
 /**
  * 在 parent 下声明式地建出整个仪表盘界面。
  * 建完就结束 —— 不返回、也不保存任何控件句柄，后续刷新完全由状态驱动。
+ *
+ * @note 调用前需要先 ui_responsive_init() 与 dashboard_vm_init()。
  */
 void dashboard_create(lv_obj_t * parent);
 
