@@ -143,6 +143,12 @@ typedef enum {
     DESK_STYLE_LABEL_SECONDARY,
     DESK_STYLE_LABEL_TERTIARY,
 
+    /** 上面三个的紧凑版：颜色一样，字号小一档。由 desk_style_in() 自动选，
+     *  调用点正常写 `DESK_STYLE_LABEL` 就行 */
+    DESK_STYLE_LABEL_COMPACT,
+    DESK_STYLE_LABEL_SECONDARY_COMPACT,
+    DESK_STYLE_LABEL_TERTIARY_COMPACT,
+
     DESK_STYLE_LIGHT_INACTIVE,     /**< 交通灯默认（失焦）态 */
     DESK_STYLE_LIGHT_CLOSE,        /**< 三个亮色，挂在 LV_STATE_USER_1 上 */
     DESK_STYLE_LIGHT_MIN,
@@ -176,8 +182,24 @@ typedef enum {
 /**
  * 直接喂给 DSL 的 `.style`。文字角色的样式里已经带了字号，
  * 所以 `.style = desk_style(DESK_STYLE_LABEL_SECONDARY)` 一句就把颜色和字号都定了。
+ *
+ * 参照的是**视口**档位。菜单栏、Dock 这类"容器就是屏幕"的外壳用它；
+ * 窗口里的内容请用 `desk_style_in()`。
  */
 const lv_style_t * desk_style(desk_style_role_t role);
+
+/**
+ * 同上，但按 `obj` **就近容器**的档位挑排版密度。窗口内容一律用这个：
+ * 一个 190px 宽的窗口该是紧凑排版，跟屏幕多大没关系。
+ *
+ * @code
+ * UI_LABEL(.text = "...", .style = desk_style_in(ui_parent, DESK_STYLE_LABEL));
+ * @endcode
+ *
+ * 密度是在**建树那一刻**定的。想让它跟着窗口缩放走，把这段 UI 放进
+ * `UI_MATCH(..., .rebuild_when = UI_CQ_CLASS())`，跨断点时会重建。
+ */
+const lv_style_t * desk_style_in(const lv_obj_t * obj, desk_style_role_t role);
 
 /** 需要挂在某个状态上时用（DSL 的 `.style` 只能挂默认态） */
 void desk_style_add(lv_obj_t * obj, desk_style_role_t role, lv_style_selector_t selector);
@@ -185,8 +207,10 @@ void desk_style_add(lv_obj_t * obj, desk_style_role_t role, lv_style_selector_t 
 /*--------------------------------------------------------------------------
  * 排版 —— 角色名照搬 macOS 的语义字体样式
  *
- * LVGL 的字体是预编译位图，`UI_SP()` 缩放不了，所以按屏幕档位挑一套；
- * 屏幕档位变了主题会重算，字号跟着走。
+ * LVGL 的字体是预编译位图，`UI_DP()` 缩放不了，所以按档位挑一套现成的。
+ * 密度只有两档（紧凑 / 常规），分界在 SM|MD 之间 —— 再细分没有意义，
+ * 手头也只有那么几个预编译字号。macOS 的 controlSize、iOS 的 size class
+ * 同样是这个量级的粒度。
  *
  * **字号已经包含在上面那些文字样式里**（`DESK_STYLE_LABEL` 系列、
  * `DESK_STYLE_LABEL_SECONDARY` 等），所以正常情况下写一个 `.style` 就够了，
@@ -202,12 +226,16 @@ typedef enum {
     DESK_FONT_FOOTNOTE,            /**< 辅助说明、菜单栏 */
 } desk_font_role_t;
 
+/** 按视口档位挑字体。外壳用 */
 const lv_font_t * desk_font(desk_font_role_t role);
+
+/** 按 `obj` 就近容器的档位挑字体。窗口内容用 */
+const lv_font_t * desk_font_in(const lv_obj_t * obj, desk_font_role_t role);
 
 /*--------------------------------------------------------------------------
  * 尺寸 —— 8pt 网格
  *
- * 这些是**设计稿像素**，用的时候套 `UI_SP()`。
+ * 这些是**设计稿像素**，用的时候套 `UI_DP()`。
  *--------------------------------------------------------------------------*/
 
 #define DESK_SPACE_XS        4

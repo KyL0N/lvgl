@@ -1051,17 +1051,17 @@ static void test_responsive(void)
     ui_responsive_init(disp);
     ui_responsive_set_design_width(320);                /* 设计稿按 320 画的 */
 
-    CHECK_INT(lv_subject_get_int(&ui_screen_w), 320);
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_XS);
-    CHECK_INT(lv_subject_get_int(&ui_screen_is_narrow), 1);
-    CHECK_INT(lv_subject_get_int(&ui_screen_is_wide), 0);
-    CHECK_INT(lv_subject_get_int(&ui_screen_landscape), 0);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_w), 320);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_class), UI_SIZE_XS);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_is_narrow), 1);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_is_wide), 0);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_landscape), 0);
 
     /* 设计稿 = 实际宽度 -> 1:1 */
-    CHECK_INT(UI_SP(16), 16);
+    CHECK_INT(UI_DP(16), 16);
     CHECK_INT(UI_VW(50), 160);
     CHECK_INT(UI_VH(25), 120);
-    CHECK_INT(UI_RV(4, 8, 12, 16), 4);                  /* XS 档 */
+    CHECK_INT(UI_RV_VP(4, 8, 12, 16), 4);                  /* XS 档 */
 
     compact_renders = 0;
     wide_renders = 0;
@@ -1071,18 +1071,18 @@ static void test_responsive(void)
     UI_MOUNT(scr) {
         UI_VBOX() {
             /* 实时：窄屏隐藏侧栏，不需要重建 */
-            UI_LABEL(.text = "sidebar", .show_when = &ui_screen_is_wide, .ref = &sidebar);
+            UI_LABEL(.text = "sidebar", .show_when = &ui_viewport_is_wide, .ref = &sidebar);
 
             /* 实时：方向随屏幕宽度翻转 */
-            UI_STACK(.breakpoint = UI_SCREEN_MD, .ref = &stack) {
+            UI_STACK(.breakpoint = UI_SIZE_MD, .ref = &stack) {
                 UI_LABEL(.text = "a");
                 UI_LABEL(.text = "b");
             }
 
             /* 重建：整块布局按档位切换 */
-            UI_MATCH(&ui_screen_class) {
-                UI_CASE(UI_SCREEN_XS, compact_layout)
-                UI_CASE(UI_SCREEN_SM, compact_layout)
+            UI_MATCH(&ui_viewport_class) {
+                UI_CASE(UI_SIZE_XS, compact_layout)
+                UI_CASE(UI_SIZE_SM, compact_layout)
                 UI_DEFAULT(wide_layout)
             }
         }
@@ -1096,37 +1096,220 @@ static void test_responsive(void)
     /* ---- 换成大屏：所有东西都应当自己跟上 ---- */
     lv_display_set_resolution(disp, 1280, 720);
 
-    CHECK_INT(lv_subject_get_int(&ui_screen_w), 1280);
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_LG);
-    CHECK_INT(lv_subject_get_int(&ui_screen_is_wide), 1);
-    CHECK_INT(lv_subject_get_int(&ui_screen_landscape), 1);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_w), 1280);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_class), UI_SIZE_LG);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_is_wide), 1);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_landscape), 1);
 
     CHECK(!lv_obj_has_flag(sidebar, LV_OBJ_FLAG_HIDDEN), "sidebar should appear on a wide screen");
     CHECK_INT(lv_obj_get_style_flex_flow(stack, LV_PART_MAIN), LV_FLEX_FLOW_ROW);
     CHECK_INT(wide_renders, 1);                         /* 布局块被重建了 */
 
     /* 等比缩放跟着走：1280/320 = 4 倍 */
-    CHECK_INT(ui_responsive_get_scale(), 4000);
-    CHECK_INT(UI_SP(16), 64);
+    CHECK_INT(ui_responsive_get_ui_scale(), 4000);
+    CHECK_INT(UI_DP(16), 64);
     CHECK_INT(UI_VW(50), 640);
-    CHECK_INT(UI_RV(4, 8, 12, 16), 16);                 /* 现在是 LG 档 */
+    CHECK_INT(UI_RV_VP(4, 8, 12, 16), 16);                 /* 现在是 LG 档 */
 
     /* ---- 中间档 + 自定义断点 ---- */
     lv_display_set_resolution(disp, 800, 600);
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_MD);
-    CHECK_INT(UI_RV(4, 8, 12, 16), 12);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_class), UI_SIZE_MD);
+    CHECK_INT(UI_RV_VP(4, 8, 12, 16), 12);
 
     ui_responsive_set_breakpoints(400, 600, 900);       /* 改断点后 800 落在 MD */
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_MD);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_class), UI_SIZE_MD);
     ui_responsive_set_breakpoints(400, 600, 700);       /* 现在 800 >= 700 -> LG */
-    CHECK_INT(lv_subject_get_int(&ui_screen_class), UI_SCREEN_LG);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_class), UI_SIZE_LG);
 
     /* 竖屏（旋转）也走同一条路径 */
     lv_display_set_resolution(disp, 480, 800);
-    CHECK_INT(lv_subject_get_int(&ui_screen_landscape), 0);
+    CHECK_INT(lv_subject_get_int(&ui_viewport_landscape), 0);
 
     ui_responsive_deinit();
     lv_display_set_resolution(disp, 240, 320);          /* 恢复，免得影响后续用例 */
+}
+
+/* ---- 18b. 容器查询：组件按"给了我多少地方"排版，而不是按屏幕多大 ---- */
+
+static int cq_compact_renders, cq_wide_renders, cq_pinned_renders, cq_adapt_calls;
+
+static UI_FRAGMENT(cq_compact) { cq_compact_renders++; UI_LABEL(.text = "C"); }
+static UI_FRAGMENT(cq_wide)    { cq_wide_renders++;    UI_LABEL(.text = "W"); }
+static UI_FRAGMENT(cq_pinned)  { cq_pinned_renders++;  UI_LABEL(.text = "P"); }
+
+static lv_subject_t cq_pin;   /**< 永远不变，用来验证 `.rebuild_when` 确实是另一条触发路径 */
+
+static void cq_adapt_cb(lv_obj_t * obj, ui_size_class_t cls, void * user_data)
+{
+    LV_UNUSED(cls);
+    LV_UNUSED(user_data);
+    cq_adapt_calls++;
+    lv_obj_set_style_pad_all(obj, ui_rv_of(obj, 2, 4, 8, 16), 0);
+}
+
+static void test_container_query(void)
+{
+    printf("test_container_query\n");
+    lv_obj_t * scr = fresh_screen();
+
+    lv_display_t * disp = lv_display_get_default();
+    lv_display_set_resolution(disp, 1280, 720);         /* 屏幕是 LG */
+    ui_responsive_init(disp);
+    lv_subject_init_int(&cq_pin, 7);
+
+    cq_compact_renders = cq_wide_renders = cq_pinned_renders = cq_adapt_calls = 0;
+
+    lv_obj_t * panel = NULL, * inner = NULL, * outside = NULL;
+    lv_obj_t * detail = NULL, * mini = NULL, * adapted = NULL, * stack = NULL, * nested = NULL;
+
+    UI_MOUNT(scr) {
+        UI_HBOX(.w = UI_FILL, .h = UI_FILL, .pad = UI_ZERO, .gap = UI_ZERO) {
+            /* 屏幕 1280（LG），面板只有 300（XS）。里面的一切都该按 XS 排 */
+            UI_VBOX(.ref = &panel, .w = 300, .h = UI_FILL, .pad = UI_ZERO, .query = 1) {
+                UI_LABEL(.text = "detail", .ref = &detail, .show_from = UI_MD);
+                UI_LABEL(.text = "mini",   .ref = &mini,   .show_upto = UI_SM);
+
+                UI_VBOX(.ref = &inner, .w = UI_FILL, .pad = UI_ZERO) {
+                    UI_LABEL(.text = "deep");
+                }
+
+                /* 自己也是上下文，而且比外面那层宽。用来把两条查找规则区分开：
+                 * `.show_from` 只往祖先找（否则"我显不显示"就取决于"我多宽"，
+                 * 成了自我指涉），`UI_RV()` / ui_adapt() 则从自己算起 */
+                UI_VBOX(.ref = &nested, .w = 900, .query = 1, .show_from = UI_MD);
+
+                UI_STACK(.breakpoint = UI_SIZE_MD, .ref = &stack) {
+                    UI_LABEL(.text = "a");
+                    UI_LABEL(.text = "b");
+                }
+
+                UI_VBOX(.ref = &adapted, .w = UI_FILL);
+
+                UI_MATCH(UI_CQ_CLASS(), .w = UI_FILL, .h = UI_CONTENT) {
+                    UI_CASE(UI_SIZE_XS, cq_compact)
+                    UI_CASE(UI_SIZE_SM, cq_compact)
+                    UI_DEFAULT(cq_wide)
+                }
+
+                /* 分支由 cq_pin 选（它从不变），重建由容器档位触发 */
+                UI_MATCH(&cq_pin, .rebuild_when = UI_CQ_CLASS(), .w = UI_FILL, .h = UI_CONTENT) {
+                    UI_DEFAULT(cq_pinned)
+                }
+            }
+
+            UI_LABEL(.text = "outside", .ref = &outside);
+        }
+    }
+
+    ui_adapt(adapted, cq_adapt_cb, NULL);
+    lv_obj_update_layout(scr);
+
+    /* ---- 1. 核心命题：同一棵树里，参照物取决于你在哪 ---- */
+    CHECK_INT(ui_viewport_get_class(), UI_SIZE_LG);
+    CHECK_INT(ui_size_class_of(panel), UI_SIZE_XS);
+    CHECK_INT(ui_size_class_of(inner), UI_SIZE_XS);      /* 隔了一层也认得 */
+    CHECK_INT(ui_size_class_of(outside), UI_SIZE_LG);    /* 面板外面 -> 视口 */
+    CHECK_INT(ui_size_class_of(NULL), UI_SIZE_LG);
+
+    CHECK(ui_container_query_is_context(panel), "the panel should be a query context");
+    CHECK(!ui_container_query_is_context(inner), "a plain child is not a context");
+    CHECK(ui_container_query_context(inner) == panel, "nearest context should be the panel");
+    CHECK(ui_container_query_context(outside) == NULL, "outside the panel there is no context");
+    CHECK(ui_container_query_class(outside) == &ui_viewport_class, "fallback must be the viewport");
+    CHECK_INT(lv_subject_get_int(ui_container_query_width(inner)), lv_obj_get_content_width(panel));
+
+    /* ---- 2. `.show_from` / `.show_upto` 看的是容器，且实时生效 ---- */
+    CHECK(lv_obj_has_flag(detail, LV_OBJ_FLAG_HIDDEN), "detail must hide in a 300px container");
+    CHECK(!lv_obj_has_flag(mini, LV_OBJ_FLAG_HIDDEN), "mini must show in a 300px container");
+
+    /* 两条查找规则的分界线：nested 自己 900px（MD），但它装在 300px（XS）里。
+     * `.show_from` 问的是祖先 -> 藏起来；`ui_size_class_of` 从自己算起 -> MD */
+    CHECK(lv_obj_has_flag(nested, LV_OBJ_FLAG_HIDDEN),
+          ".show_from must ask the ancestors, not the object's own width");
+    CHECK_INT(ui_size_class_of(nested), UI_SIZE_MD);
+
+    /* ---- 3. UI_STACK 也按容器翻转，不是按屏幕 ---- */
+    CHECK_INT(lv_obj_get_style_flex_flow(stack, LV_PART_MAIN), LV_FLEX_FLOW_COLUMN);
+
+    /* ---- 4. UI_MATCH 按容器档位选分支，且建树时只建一次 ---- */
+    CHECK_INT(cq_compact_renders, 1);
+    CHECK_INT(cq_wide_renders, 0);
+    CHECK_INT(cq_pinned_renders, 1);
+    CHECK_INT(cq_adapt_calls, 1);
+    CHECK_INT(lv_obj_get_style_pad_left(adapted, LV_PART_MAIN), 2);
+
+    /* ---- 5. 容器变宽：屏幕一动没动，里面的一切都跟着换档 ---- */
+    lv_obj_set_width(panel, 900);
+    lv_obj_update_layout(scr);
+
+    CHECK_INT(ui_viewport_get_class(), UI_SIZE_LG);      /* 屏幕没变 */
+    CHECK_INT(ui_size_class_of(inner), UI_SIZE_MD);
+    CHECK(!lv_obj_has_flag(detail, LV_OBJ_FLAG_HIDDEN), "detail must appear in a 900px container");
+    CHECK(!lv_obj_has_flag(nested, LV_OBJ_FLAG_HIDDEN), "nested must appear once its ancestor is MD");
+    CHECK(lv_obj_has_flag(mini, LV_OBJ_FLAG_HIDDEN), "mini must hide in a 900px container");
+    CHECK_INT(lv_obj_get_style_flex_flow(stack, LV_PART_MAIN), LV_FLEX_FLOW_ROW);
+    CHECK_INT(cq_wide_renders, 1);
+    CHECK_INT(cq_compact_renders, 1);                    /* 没有多余重建 */
+    CHECK_INT(cq_pinned_renders, 2);                     /* 分支没变，但 rebuild_when 触发了 */
+    CHECK_INT(cq_adapt_calls, 2);
+    CHECK_INT(lv_obj_get_style_pad_left(adapted, LV_PART_MAIN), 8);
+
+    /* ---- 6. 档位内部改宽度不该惊动任何人 ---- */
+    lv_obj_set_width(panel, 950);                        /* 900 和 950 同属 MD */
+    lv_obj_update_layout(scr);
+    CHECK_INT(cq_wide_renders, 1);
+    CHECK_INT(cq_pinned_renders, 2);
+    CHECK_INT(cq_adapt_calls, 2);
+
+    /* ---- 7. 上下文销毁：子孙还挂在它的 subject 上，不能崩也不能泄漏 ---- */
+    lv_obj_delete(panel);
+    lv_obj_update_layout(scr);
+    CHECK(!ui_container_query_is_context(panel), "the context must unregister itself on delete");
+    CHECK_INT(ui_size_class_of(outside), UI_SIZE_LG);
+
+    lv_subject_deinit(&cq_pin);
+    ui_responsive_deinit();
+    lv_display_set_resolution(disp, 240, 320);
+}
+
+/* ---- 18c. 两条缩放轴互不干扰 ---- */
+static void test_scale_axes(void)
+{
+    printf("test_scale_axes\n");
+    fresh_screen();
+
+    lv_display_t * disp = lv_display_get_default();
+    lv_display_set_resolution(disp, 1280, 720);
+    ui_responsive_init(disp);
+
+    /* 默认两条轴都是 1:1 */
+    CHECK_INT(ui_responsive_get_ui_scale(), 1000);
+    CHECK_INT(ui_responsive_get_text_scale(), 1000);
+    CHECK_INT(UI_DP(10), 10);
+    CHECK_INT(UI_SP(10), 10);
+
+    ui_responsive_set_design_width(640);                 /* 1280/640 = 2 倍 */
+    CHECK_INT(ui_responsive_get_ui_scale(), 2000);
+    CHECK_INT(UI_DP(10), 20);
+    CHECK_INT(UI_SP(10), 20);
+
+    /* 用户把字号调大 1.5 倍：只有文字变，间距一动不动 —— 这正是拆开的意义 */
+    ui_responsive_set_text_scale(1500);
+    CHECK_INT(UI_DP(10), 20);
+    CHECK_INT(UI_SP(10), 30);
+    CHECK_INT(UI_PX(10), 10);                            /* 原样像素谁都不跟 */
+
+    /* 显式设 UI 缩放之后不再跟随设计稿宽度 */
+    ui_responsive_set_ui_scale(1500);
+    lv_display_set_resolution(disp, 640, 480);
+    CHECK_INT(ui_responsive_get_ui_scale(), 1500);
+    CHECK_INT(UI_DP(10), 15);
+
+    /* deinit 要把两条轴都恢复出厂 */
+    ui_responsive_deinit();
+    CHECK_INT(ui_responsive_get_ui_scale(), 1000);
+    CHECK_INT(ui_responsive_get_text_scale(), 1000);
+    lv_display_set_resolution(disp, 240, 320);
 }
 
 /* ---- 19. 模态弹窗 ---- */
@@ -1740,17 +1923,17 @@ static void test_scroll_opt_in(void)
     lv_style_set_bg_opa(&probe_style, LV_OPA_COVER);
 
     UI_MOUNT(scr) {
-        UI_VBOX(.ref = &plain, .w = UI_SP(100), .h = UI_SP(40)) {
+        UI_VBOX(.ref = &plain, .w = UI_DP(100), .h = UI_DP(40)) {
             UI_LABEL(.text = "a");
             UI_LABEL(.text = "b");
             UI_LABEL(.text = "c");        /* 故意装不下 */
         }
-        UI_VBOX(.ref = &themed, .w = UI_SP(100), .h = UI_SP(40), .style = &probe_style) {
+        UI_VBOX(.ref = &themed, .w = UI_DP(100), .h = UI_DP(40), .style = &probe_style) {
             UI_LABEL(.text = "a");
             UI_LABEL(.text = "b");
             UI_LABEL(.text = "c");
         }
-        UI_VBOX(.ref = &scroller, .w = UI_SP(100), .h = UI_SP(40), .scrollable = 1) {
+        UI_VBOX(.ref = &scroller, .w = UI_DP(100), .h = UI_DP(40), .scrollable = 1) {
             UI_LABEL(.text = "a");
             UI_LABEL(.text = "b");
             UI_LABEL(.text = "c");
@@ -1777,15 +1960,15 @@ static void test_scroll_opt_in(void)
     /* ---- 分轴内边距：固定高度的横条只能左右留白 ---- */
     lv_obj_t * bar = NULL;
     UI_MOUNT(scr) {
-        UI_HBOX(.ref = &bar, .w = UI_SP(200), .h = UI_SP(28),
-                .pad = UI_SP(12), .pad_y = UI_ZERO) {
+        UI_HBOX(.ref = &bar, .w = UI_DP(200), .h = UI_DP(28),
+                .pad = UI_DP(12), .pad_y = UI_ZERO) {
             UI_LABEL(.text = "menu");
         }
     }
     lv_obj_update_layout(scr);
     CHECK(bar != NULL, "bar missing");
     if(bar) {
-        CHECK_INT(lv_obj_get_style_pad_left(bar, LV_PART_MAIN), ui_sp(12));
+        CHECK_INT(lv_obj_get_style_pad_left(bar, LV_PART_MAIN), ui_dp(12));
         CHECK_INT(lv_obj_get_style_pad_top(bar, LV_PART_MAIN), 0);   /* .pad_y 压在 .pad 之后 */
         CHECK_INT(count_overflow(bar), 0);                           /* 文字放得下了 */
     }
@@ -1862,16 +2045,16 @@ static void test_theme(void)
     lv_obj_update_layout(shell);
     CHECK(dot != NULL, "traffic light missing");
     if(dot) {
-        CHECK_INT(lv_obj_get_width(dot), ui_sp(DESK_D_LIGHT));
-        CHECK_INT(lv_obj_get_height(dot), ui_sp(DESK_D_LIGHT));
+        CHECK_INT(lv_obj_get_width(dot), ui_dp(DESK_D_LIGHT));
+        CHECK_INT(lv_obj_get_height(dot), ui_dp(DESK_D_LIGHT));
     }
-    CHECK_INT(lv_obj_get_height(tb), ui_sp(DESK_H_TITLEBAR));
+    CHECK_INT(lv_obj_get_height(tb), ui_dp(DESK_H_TITLEBAR));
 
     /* ---- 3c. 子主题对"任何人新建的控件"都生效，不只是本工程挂过样式的那些 ---- */
     lv_obj_t * probe_btn = lv_button_create(shell);
     lv_color_t btn_bg = lv_obj_get_style_bg_color(probe_btn, LV_PART_MAIN);
     CHECK_INT(lv_color_to_u32(btn_bg) & 0xFFFFFF, desk_color(DESK_COLOR_CONTROL_BG) & 0xFFFFFF);
-    CHECK_INT(lv_obj_get_style_width(probe_btn, LV_PART_SCROLLBAR), ui_sp(5));
+    CHECK_INT(lv_obj_get_style_width(probe_btn, LV_PART_SCROLLBAR), ui_dp(5));
     lv_obj_delete(probe_btn);
 
     CHECK(shell_of(id) == shell, "re-skinning must not rebuild the window");
@@ -2164,6 +2347,60 @@ static void test_desktop_wm_view(void)
     pump(200);
     desk_datetime_deinit();
 
+    /* ---- 7b. 窗口内容按**窗口自己**的宽度排版，不按屏幕 ----
+     * 这条守的是一个真出现过的 bug：内容排版一直读的是屏幕档位，于是一个
+     * 190px 宽的窗口开在 1280 屏上，照样用 LG 的字号和 12px 留白，
+     * 可用宽度被吃掉一大截。下面每一次测量，屏幕都稳稳是 LG，
+     * 变的只有窗口 —— 所以差异只可能来自容器查询 */
+    int32_t cw = desk_wm_top_of_app(DESK_APP_WEATHER);
+    CHECK(cw >= 0, "the weather window should still be open");
+    lv_obj_t * cw_shell = shell_of(cw);
+    /* 壳的第 0 个孩子是标题栏，第 1 个是内容区 */
+    lv_obj_t * cw_content = cw_shell ? lv_obj_get_child(cw_shell, 1) : NULL;
+    CHECK(cw_content != NULL, "window content container missing");
+
+    int32_t pad_wide = 0, pad_narrow = 0, lh_wide = 0, lh_narrow = 0;
+    const lv_font_t * app_font_wide = NULL;
+    const lv_font_t * app_font_narrow = NULL;
+
+    if(cw_content) {
+        CHECK(ui_container_query_context(cw_content) == cw_shell,
+              "the window itself must be the content's query context");
+
+        lv_area_t wide_frame = { 60, 80, 60 + 900 - 1, 80 + 420 - 1 };
+        desk_wm_set_frame(cw, &wide_frame);
+        pump(120);
+        lv_obj_update_layout(scr);
+
+        CHECK_INT(ui_viewport_get_class(), UI_SIZE_LG);
+        CHECK_INT(ui_size_class_of(cw_content), UI_SIZE_MD);
+        pad_wide = lv_obj_get_style_pad_left(cw_content, LV_PART_MAIN);
+        lh_wide  = lv_font_get_line_height(lv_obj_get_style_text_font(cw_content, LV_PART_MAIN));
+        lv_obj_t * src_lb = find_label_with_text(cw_shell, "Open-Meteo");
+        if(src_lb) app_font_wide = lv_obj_get_style_text_font(src_lb, LV_PART_MAIN);
+
+        lv_area_t narrow_frame = { 60, 80, 60 + 300 - 1, 80 + 420 - 1 };
+        desk_wm_set_frame(cw, &narrow_frame);
+        pump(120);
+        lv_obj_update_layout(scr);
+
+        CHECK_INT(ui_viewport_get_class(), UI_SIZE_LG);      /* 屏幕一动没动 */
+        CHECK_INT(ui_size_class_of(cw_content), UI_SIZE_XS);
+        pad_narrow = lv_obj_get_style_pad_left(cw_content, LV_PART_MAIN);
+        lh_narrow  = lv_font_get_line_height(lv_obj_get_style_text_font(cw_content, LV_PART_MAIN));
+        /* 内容被重建过，标签是新的对象，得重新找 */
+        src_lb = find_label_with_text(cw_shell, "Open-Meteo");
+        if(src_lb) app_font_narrow = lv_obj_get_style_text_font(src_lb, LV_PART_MAIN);
+
+        CHECK(pad_narrow < pad_wide, "a narrow window must spend less on padding");
+        CHECK(lh_narrow < lh_wide, "a narrow window must use the compact type scale");
+        CHECK(app_font_wide != NULL && app_font_narrow != NULL && app_font_wide != app_font_narrow,
+              "app content must re-render with its container's type scale");
+
+        /* 排版换档了，内容依然装得下 —— 换小字号却撑破容器就白换了 */
+        CHECK_INT(count_overflow(cw_shell), 0);
+    }
+
     /* ---- 8. Dock 的运行指示点是 WM 的派生状态 ---- */
     CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_WEATHER)), 1);
     CHECK_INT(lv_subject_get_int(desk_wm_app_running_subject(DESK_APP_MARKETS)), 0);
@@ -2334,6 +2571,8 @@ int main(void)
     test_when_props();
     test_computed_int2();
     test_responsive();
+    test_container_query();
+    test_scale_axes();
     test_json_csv();
     test_wm_core();
     test_datetime();

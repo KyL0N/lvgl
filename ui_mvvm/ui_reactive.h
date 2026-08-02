@@ -81,6 +81,12 @@ typedef struct {
 typedef struct {
     UI_COMMON_FIELDS
     void * user_data;   /**< 透传给各分支的片段函数 */
+    /** 额外的重建触发源：它一变就重跑当前分支，但不参与选分支。
+     *
+     *  典型用途是容器查询 —— `.rebuild_when = UI_CQ_CLASS()` 让这块 UI 在
+     *  **容器跨过断点**时按新档位重新建一遍，分支仍由主 subject 选。
+     *  没有它的话，"按什么排"和"排多大"就只能挤进同一个 subject。 */
+    lv_subject_t * rebuild_when;
 } UI_MatchProps;
 
 /**
@@ -90,6 +96,7 @@ typedef struct {
 typedef struct {
     lv_obj_t *     mount;
     lv_subject_t * subject;
+    lv_subject_t * rebuild_when;
     void *         user_data;
     uint32_t       count;
     int32_t        values[UI_MATCH_MAX_CASES];

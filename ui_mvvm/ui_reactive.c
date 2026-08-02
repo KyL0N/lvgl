@@ -40,6 +40,7 @@ typedef struct {
     ui_render_cb_t renders[UI_MATCH_MAX_CASES];
     ui_render_cb_t default_render;
     void *         user_data;
+    lv_subject_t * subject;     /**< 选分支用的那个，重建触发源要回头读它 */
     int32_t        current;     /**< 当前已渲染的分支下标，-1 = 兜底，-2 = 未知 */
 } ui_match_dsc_t;
 
@@ -56,6 +57,7 @@ static void if_dsc_free_event_cb(lv_event_t * e);
 static void for_dsc_free_event_cb(lv_event_t * e);
 static void match_dsc_free_event_cb(lv_event_t * e);
 static void match_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
+static void match_rebuild_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
 static void * dsc_of(lv_obj_t * mount, lv_event_cb_t marker);
 static void if_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
 static void for_observer_cb(lv_observer_t * observer, lv_subject_t * subject);
@@ -141,8 +143,9 @@ ui_match_builder_t ui_match_begin(lv_obj_t * parent, lv_subject_t * subject, con
     ui_match_builder_t b;
     lv_memzero(&b, sizeof(b));
 
-    b.subject   = subject;
-    b.user_data = p ? p->user_data : NULL;
+    b.subject      = subject;
+    b.rebuild_when = p ? p->rebuild_when : NULL;
+    b.user_data    = p ? p->user_data : NULL;
 
     if(parent && subject) {
         UI_Common common = UI_COMMON_OF(p);
@@ -182,6 +185,7 @@ void ui_match_end(ui_match_builder_t * b)
     dsc->count          = b->count;
     dsc->default_render = b->default_render;
     dsc->user_data      = b->user_data;
+    dsc->subject        = b->subject;
     dsc->current        = UI_MATCH_BRANCH_NONE;
     for(uint32_t i = 0; i < b->count; i++) {
         dsc->values[i]  = b->values[i];
@@ -189,6 +193,13 @@ void ui_match_end(ui_match_builder_t * b)
     }
 
     lv_obj_add_event_cb(b->mount, match_dsc_free_event_cb, LV_EVENT_DELETE, dsc);
+
+    /* 额外的重建源要**先**注册。两个观察者注册时都会立刻触发一次，先跑重建源
+     * 那次会把分支建出来，随后主 subject 那次发现分支没变就直接返回 ——
+     * 反过来注册的话建树期会白建一遍 */
+    if(b->rebuild_when && b->rebuild_when != b->subject) {
+        lv_subject_add_observer_obj(b->rebuild_when, match_rebuild_observer_cb, b->mount, dsc);
+    }
 
     /* 注册即触发，命中的分支在建树时就渲染好了 */
     lv_subject_add_observer_obj(b->subject, match_observer_cb, b->mount, dsc);
@@ -485,6 +496,22 @@ static void match_observer_cb(lv_observer_t * observer, lv_subject_t * subject)
 
     ui_render_cb_t render = (branch == UI_MATCH_BRANCH_DEFAULT) ? dsc->default_render : dsc->renders[branch];
     if(render) render(mount, dsc->user_data);
+}
+
+/**
+ * `.rebuild_when` 的触发源变了：分支不变，但要按新条件重新建一遍。
+ * 先把 current 置为"未知"再走正常流程，这样重建逻辑只有一份。
+ */
+static void match_rebuild_observer_cb(lv_observer_t * observer, lv_subject_t * subject)
+{
+    LV_UNUSED(subject);
+
+    lv_obj_t * mount = lv_observer_get_target_obj(observer);
+    ui_match_dsc_t * dsc = lv_observer_get_user_data(observer);
+    if(mount == NULL || dsc == NULL || dsc->subject == NULL) return;
+
+    dsc->current = UI_MATCH_BRANCH_NONE;
+    match_observer_cb(observer, dsc->subject);
 }
 
 static void computed_observer_cb(lv_observer_t * observer, lv_subject_t * subject)

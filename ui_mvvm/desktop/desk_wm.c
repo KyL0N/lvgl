@@ -255,14 +255,14 @@ int32_t desk_wm_spawn(desk_app_t app)
     /* 默认尺寸：工作区的一半上下，但不超过工作区，也不小于最小尺寸 */
     int32_t wa_w = lv_area_get_width(&workarea);
     int32_t wa_h = lv_area_get_height(&workarea);
-    int32_t dw   = LV_MIN(ui_sp(520), (wa_w * 3) / 5);
-    int32_t dh   = LV_MIN(ui_sp(360), (wa_h * 3) / 5);
+    int32_t dw   = LV_MIN(ui_dp(520), (wa_w * 3) / 5);
+    int32_t dh   = LV_MIN(ui_dp(360), (wa_h * 3) / 5);
 
-    int32_t step = ui_sp(CASCADE_STEP) * (int32_t)(cascade_n % CASCADE_WRAP);
+    int32_t step = ui_dp(CASCADE_STEP) * (int32_t)(cascade_n % CASCADE_WRAP);
     cascade_n++;
 
-    w->frame.x1 = workarea.x1 + ui_sp(48) + step;
-    w->frame.y1 = workarea.y1 + ui_sp(36) + step;
+    w->frame.x1 = workarea.x1 + ui_dp(48) + step;
+    w->frame.y1 = workarea.y1 + ui_dp(36) + step;
     w->frame.x2 = w->frame.x1 + dw - 1;
     w->frame.y2 = w->frame.y1 + dh - 1;
     clamp_frame(&w->frame);
@@ -482,7 +482,7 @@ desk_snap_t desk_wm_snap_at(int32_t px, int32_t py)
 {
     if(!initialized) return DESK_SNAP_NONE;
 
-    int32_t m = ui_sp(DESK_SNAP_MARGIN);
+    int32_t m = ui_dp(DESK_SNAP_MARGIN);
 
     /* 离工作区太远就当没在贴边，避免指针跑到 Dock 上还在提示 */
     if(px < workarea.x1 - m || px > workarea.x2 + m) return DESK_SNAP_NONE;
@@ -557,8 +557,8 @@ static void clamp_frame_ex(lv_area_t * f, bool fit)
     int32_t wa_w = lv_area_get_width(&workarea);
     int32_t wa_h = lv_area_get_height(&workarea);
 
-    int32_t min_w = LV_MIN(ui_sp(DESK_WIN_MIN_W), wa_w);
-    int32_t min_h = LV_MIN(ui_sp(DESK_WIN_MIN_H), wa_h);
+    int32_t min_w = LV_MIN(ui_dp(DESK_WIN_MIN_W), wa_w);
+    int32_t min_h = LV_MIN(ui_dp(DESK_WIN_MIN_H), wa_h);
 
     int32_t w = lv_area_get_width(f);
     int32_t h = lv_area_get_height(f);
@@ -573,7 +573,7 @@ static void clamp_frame_ex(lv_area_t * f, bool fit)
     }
     else {
         /* 至少留这么多像素在工作区内。窗口比这还小的话，就以窗口本身为准 */
-        int32_t keep   = ui_sp(DESK_WIN_KEEP_VISIBLE);
+        int32_t keep   = ui_dp(DESK_WIN_KEEP_VISIBLE);
         int32_t keep_x = LV_MIN(keep, w);
         int32_t keep_y = LV_MIN(keep, h);
 

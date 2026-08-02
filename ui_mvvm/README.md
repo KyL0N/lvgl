@@ -87,16 +87,18 @@ UI_MATCH(&vm_state) {                                    // 一个状态 -> 多�
 UI_FOR(.count = &vm_log_count, .item_render = log_item); // 列表：只维护条数
 ```
 
-**屏幕尺寸也是状态**，所以多分辨率适配用的是同一套写法：
+**"这块地方有多大"也是状态**，所以自适应布局用的是同一套写法。
+参照的是**组件被分到的那块地方**，不是整块屏幕：
 
 ```c
 ui_responsive_init(NULL);
-ui_responsive_set_design_width(320);            // 设计稿按 320 宽画的
 
-UI_GAUGE(.hide_when = &ui_screen_is_narrow);    // 小屏自动省掉
-UI_STACK(.breakpoint = UI_SCREEN_SM) { ... }    // 窄屏竖排、宽屏横排，旋转实时翻转
-UI_VBOX(.pad = UI_RV(8, 12, 16, 24),            // 按档位取值
-        .gap = UI_SP(12)) { ... }               // 按设计稿等比缩放
+UI_VBOX(.w = UI_PCT(40), .query = 1) {          // 这个盒子成为参照物
+    UI_GAUGE(.show_from = UI_MD);               // 容器够宽才显示，实时
+    UI_STACK(.breakpoint = UI_SIZE_SM) { ... }  // 容器窄则竖排、宽则横排，实时
+    UI_VBOX(.pad = UI_RV(8, 12, 16, 24),        // 按容器档位取值
+            .gap = UI_DP(12)) { ... }           // 按 UI 缩放走
+}
 ```
 
 ### 一个完整的可运行文件
@@ -173,7 +175,7 @@ ui_mvvm/
 ├── ui_declarative.h/.c    ① 声明式 DSL 与父子树挂载
 ├── ui_widgets.h/.c        ② C99 指定初始化器组件模型
 ├── ui_reactive.h/.c       ③ 响应式控制指令集（v-show / v-if / v-for / match / computed）
-├── ui_responsive.h/.c     ④ 多分辨率适配（屏幕尺寸即状态）
+├── ui_responsive.h/.c     ④ 自适应布局（容器查询 + 视口档位 + 尺寸单位）
 ├── ui_modal.h/.c          ⑤ 模态弹窗（顶层挂载 + 输入拦截 + 焦点接管）
 ├── ui_linux_async.h/.c    ⑥ 多线程异步支持
 ├── ui_mvvm.h              总入口
@@ -369,68 +371,127 @@ UI_COMPUTED(&health_handle, &vm_health, compute_health, &vm_cpu, &vm_mem);
 另外，LVGL 的 `lv_subject_add_observer_obj()` **在注册时就会回调一次**，
 所以 `UI_IF` / `UI_FOR` 在建树过程中就渲染好了初始状态，不需要额外的"首次渲染"步骤。
 
-### ④ 多分辨率适配（`ui_responsive.h`）
+### ④ 自适应布局（`ui_responsive.h`）
 
-思路很简单：**屏幕尺寸本身就是一种状态**。把它做成 `lv_subject_t` 之后，
-响应式布局不需要任何新机制 —— 前面那套 `.show_when` / `UI_MATCH` / `UI_COMPUTED`
-直接就能用，而且屏幕旋转、`lv_display_set_resolution()` 都会自动生效。
+思路：**"这块地方有多大"本身就是一种状态**。做成 `lv_subject_t` 之后，
+自适应布局不需要任何新机制 —— 前面那套 `.show_when` / `UI_MATCH` / `UI_COMPUTED`
+直接就能用。
+
+关键在于**参照物有两级**，分清楚它们是用好这一层的全部：
+
+| 参照物 | 是什么 | 怎么取 |
+|---|---|---|
+| **视口 viewport** | 整块屏幕 | `ui_viewport_*` 一组 subject |
+| **容器 container** | 组件实际被分到的那块地方 | `UI_RV()` / `UI_CQ_CLASS()`，**就近取** |
+
+组件应该按**容器**排版。一个 190px 宽的窗口开在 4K 屏上，里面的东西该是紧凑排版 ——
+屏幕多大跟它没关系。CSS container queries、SwiftUI 的 `GeometryReader`、
+Android 的 WindowSizeClass、Flutter 的 `LayoutBuilder` 得出的是同一个结论。
+所以这里的默认行为是**就近取容器**，只有菜单栏、Dock 这类"容器就是屏幕"的外壳
+才该显式写 `UI_RV_VP()` 去问视口。
 
 ```c
 ui_responsive_init(NULL);              /* 跟踪默认显示器 */
-ui_responsive_set_design_width(320);   /* 设计稿是按 320 宽画的 */
 ```
 
-之后这些状态会随分辨率/旋转自动更新，可以像任何别的状态一样绑定：
+#### 视口
 
 | 状态 | 类型 | 说明 |
 |---|---|---|
-| `ui_screen_w` / `ui_screen_h` | int | 当前分辨率 |
-| `ui_screen_class` | int | 档位 XS/SM/MD/LG（默认断点 480/768/1024） |
-| `ui_screen_landscape` | int | 1 = 横屏 |
-| `ui_screen_is_wide` | int | 档位 >= MD，配 `.show_when` 用 |
-| `ui_screen_is_narrow` | int | 档位 <= SM，配 `.hide_when` 用 |
+| `ui_viewport_w` / `ui_viewport_h` | int | 当前分辨率 |
+| `ui_viewport_class` | int | 档位 XS/SM/MD/LG（默认断点 480/768/1024） |
+| `ui_viewport_landscape` | int | 1 = 横屏 |
+| `ui_viewport_is_wide` | int | 档位 >= MD，配 `.show_when` 用 |
+| `ui_viewport_is_narrow` | int | 档位 <= SM，配 `.hide_when` 用 |
+
+#### 容器查询
+
+`.query = 1` 就把一个容器变成参照物，它的子孙从此按它排版：
 
 ```c
-/* 窄屏自动省掉次要元素 —— 实时，不用重建 */
-UI_GAUGE(.bind = &vm_load, .hide_when = &ui_screen_is_narrow);
+UI_VBOX(.w = UI_PCT(40), .query = 1) {
+    UI_LABEL(.text = "详情", .show_from = UI_MD);   /* 容器够宽才显示，实时 */
+    UI_HBOX(.gap = UI_RV(4, 6, 8, 12)) { ... }      /* 按容器档位取值 */
 
-/* 方向随宽度翻转 —— 实时 */
-UI_STACK(.breakpoint = UI_SCREEN_SM, .gap = UI_SP(12)) {
-    UI_USE(StatCard, .title = "CPU", .value = &vm_cpu);
-    UI_USE(StatCard, .title = "MEM", .value = &vm_mem);
-}
-
-/* 整块布局按档位切换 —— 档位变了会重建 */
-UI_MATCH(&ui_screen_class) {
-    UI_CASE(UI_SCREEN_XS, compact_layout)
-    UI_CASE(UI_SCREEN_SM, compact_layout)
-    UI_DEFAULT(wide_layout)
+    UI_MATCH(UI_CQ_CLASS()) {                       /* 容器跨断点时重建这一块 */
+        UI_CASE(UI_SIZE_XS, compact_layout)
+        UI_CASE(UI_SIZE_SM, compact_layout)
+        UI_DEFAULT(wide_layout)
+    }
 }
 ```
+
+参照物必须有**确定的**宽度（不能是 `UI_CONTENT`），否则"容器多宽"取决于"子项多宽"、
+子项又要看容器多宽，成了循环。CSS 里这条叫 size containment，是同一个道理。
+
+三个查找规则，差别只在一处：
+
+| 写法 | 从哪开始往上找 | 为什么 |
+|---|---|---|
+| `UI_RV()` / `ui_adapt()` / `ui_size_class_of()` | **含自己** | "我有多大"就该问我自己（`GeometryReader` 语义） |
+| `.show_from` / `.show_upto` | **只问祖先** | 含自己的话"我显不显示"就取决于"我多宽"，自我指涉 |
+| `UI_STACK` | 只问祖先 | 同上：排列方向反过来会影响自己的尺寸，会震荡 |
+
+容器自己的属性（最典型的是**它自己的内边距**）靠重建子树是改不到的 ——
+重建的是孩子，它自己还在。这种用 `ui_adapt()`：
+
+```c
+static void pad_cb(lv_obj_t * obj, ui_size_class_t cls, void * ud) {
+    lv_obj_set_style_pad_all(obj, ui_rv_of(obj, 6, 8, 12, 12), 0);
+}
+ui_adapt(content, pad_cb, NULL);        /* 注册时跑一次，之后每次跨档位再跑 */
+```
+
+`UI_MATCH` 的 `.rebuild_when` 用来把"按什么排"和"排多大"分开：分支仍由主 subject 选，
+容器跨断点时按新档位重建一遍。桌面示例里的窗口内容就是这么接的 ——
+
+```c
+UI_MATCH(desk_wm_app_subject(id), .rebuild_when = UI_CQ_CLASS()) {
+    UI_CASE(DESK_APP_WEATHER, desk_app_weather)
+    ...
+}
+```
+
+重建而不是原地改属性，是声明式框架的通行做法（SwiftUI 重算 body、Flutter 重建 subtree）。
+在 MVVM 下重建的代价很低：视图里没有状态，数据全在 subject 上，重建完自己就长回来了。
 
 #### 尺寸单位怎么选
 
 这是最容易踩坑的地方，因为 **LVGL 的 `lv_pct()` 只支持宽高和对齐偏移，
 `pad` / `gap` / `radius` 都只吃绝对像素**。所以间距的相对化必须自己算：
 
-| 写法 | 相对于 | 分辨率变化时 | 适用 |
+| 写法 | 相对于 | 变化时 | 适用 |
 |---|---|---|---|
 | `UI_PCT(n)` / `UI_FILL` | 父容器 | LVGL 自动重算 | 只能用于 `.w` / `.h` |
 | `UI_CONTENT` | 子内容 | LVGL 自动重算 | 只能用于 `.w` / `.h` |
-| `UI_DP(n)` | 屏幕 DPI | 需重建 | 触控热区、边框（物理尺寸恒定） |
-| `UI_SP(n)` | 设计稿宽度 | 需重建 | 间距、圆角、字号 |
-| `UI_VW(n)` / `UI_VH(n)` | 屏幕宽/高 | 需重建 | 间距 |
-| `UI_RV(a,b,c,d)` | 断点档位 | 需重建 | 任意，按档位给不同值 |
+| `UI_PX(n)` | 什么都不跟 | 不变 | 1px 分隔线 |
+| `UI_DP(n)` | UI 缩放 | 需重建 | 间距、圆角、控件尺寸 |
+| `UI_SP(n)` | UI 缩放 × 文字缩放 | 需重建 | 字号相关 |
+| `UI_VW(n)` / `UI_VH(n)` | 视口宽/高 | 需重建 | 外壳级别的间距 |
+| `UI_RV(a,b,c,d)` | **容器**档位 | 需重建 | 任意，按档位给不同值 |
+| `UI_RV_VP(...)` | 视口档位 | 需重建 | 外壳级别 |
 
-**"需重建" 是关键区别**：`UI_SP()` 这类是普通函数调用，在建树那一刻就算成了绝对像素，
-之后屏幕变了它不会自己更新。想让它跟着变，把那段 UI 放进
-`UI_MATCH(&ui_screen_class)`，档位一变就整块重建。
-只是想显示/隐藏或改方向，用 `.show_when` / `UI_STACK`，那是实时的、不重建。
+**两条缩放轴是分开的**，混在一起是这类代码最常见的坑：
+
+- **UI 缩放** 影响 `UI_DP`，来源二选一 —— `ui_responsive_set_design_width()` 按设计稿等比算，
+  或 `ui_responsive_set_ui_scale()` / `..._from_dpi()` 显式给。
+- **文字缩放** 只影响 `UI_SP`，来源是 `ui_responsive_set_text_scale()`。这是**用户的无障碍偏好**，
+  放大字号不该把布局一起撑变形。
+
+拆开之后名字才对得上：`UI_DP` 就是 dp，`UI_SP` 就是 Android 的 sp。
+
+> 提醒一句：`set_design_width()` 是**等比缩放**，不是自适应。1280 的稿子放到 360 会把一切
+> 缩成 28%，那不叫响应式。跨档位的差异该交给断点和 `UI_RV()`，档位内部才用它微调。
+
+**"需重建" 是关键区别**：`UI_DP()` 这类是普通函数调用，在建树那一刻就算成了绝对像素，
+之后容器变了它不会自己更新。想让它跟着变，把那段 UI 放进
+`UI_MATCH(UI_CQ_CLASS())`（或给已有的 `UI_MATCH` 加 `.rebuild_when`），跨档位就整块重建。
+只是想显示/隐藏或改方向，用 `.show_from` / `.show_when` / `UI_STACK`，那是实时的、不重建。
 
 ```c
-UI_VBOX(.pad = UI_RV(8, 12, 16, 24),    /* 小屏 8px，大屏 24px */
-        .gap = UI_SP(12)) {              /* 设计稿 12px，按比例缩放 */
-    UI_BUTTON(.text = "OK", .w = UI_SP(110), .h = UI_DP(44));  /* 高度保证够手指点 */
+UI_VBOX(.pad = UI_RV(8, 12, 16, 24),    /* 容器窄时 8px，宽时 24px */
+        .gap = UI_DP(12)) {              /* 设计稿 12px，按 UI 缩放走 */
+    UI_BUTTON(.text = "OK", .w = UI_DP(110), .h = UI_DP(44));
 }
 ```
 
@@ -566,7 +627,7 @@ View          只有声明式的宏，不保存任何 lv_obj_t*
 ## 实测结论
 
 `test/ui_mvvm_test.c` 是一个无显示器的自检程序（dummy display + `lv_timer_handler`），
-**456 项断言**覆盖建树、绑定、响应式指令、多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
+**518 项断言**覆盖建树、绑定、响应式指令、容器查询与多分辨率、模态弹窗、异步与 HTTP 全链路、JSON/CSV 解析、
 自定义控件模板、窗口管理逻辑（含模拟指针设备的拖拽 commit）、主题换肤和两个完整示例，
 其中 7 项是针对下文"已修复的缺陷"的回归断言。三种构建都通过：
 
@@ -628,13 +689,19 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 12. **`UI_IF` / `UI_FOR` 的条件只支持整数状态。** 字符串/指针型状态需要先用
     `UI_COMPUTED` 派生出一个整数状态再用。
 
-13. **`UI_SP` / `UI_VW` / `UI_RV` 是建树时求值的**，不是惰性单位。分辨率变化后
-    只有放在 `UI_MATCH(&ui_screen_class)` 里的部分会重建。根本原因是 LVGL 的
+13. **`UI_DP` / `UI_SP` / `UI_VW` / `UI_RV` 是建树时求值的**，不是惰性单位。
+    容器或分辨率变化后，只有放在 `UI_MATCH(UI_CQ_CLASS())` 里、或给 `UI_MATCH`
+    加了 `.rebuild_when` 的部分会重建。根本原因是 LVGL 的
     `lv_pct()` 只支持宽高与对齐偏移，`pad` / `gap` / `radius` 只吃绝对像素。
 
 14. **字体不参与缩放。** `UI_SP()` 能算出字号，但 LVGL 需要预先编译好的
     `lv_font_t`，没法按比例生成。实际做法是按档位准备两三套字体，
-    用 `UI_RV()` 的思路选 `.font`。
+    用 `UI_RV()` 的思路选 `.font`（桌面示例里的 `desk_font_in()` 就是这么做的）。
+
+15. **容器查询要求容器的宽度是确定的。** `UI_CONTENT` 宽度的容器不能当参照物 ——
+    容器看子项、子项看容器，是死循环。CSS 的 size containment 是同一条限制。
+    另外档位是在 `LV_EVENT_SIZE_CHANGED` 时算的，所以只有布局跑过之后才准；
+    建树那一刻拿到的可能是临时值，会在布局后自动纠正（代价是那一块多建一次）。
 
 15. **尚未覆盖的能力**：grid 布局、样式主题 token、`UI_MATCH` 切换的过渡动画、
     与 `lv_translation`（`lv_tr()`）的集成、以及 `UI_FOR` 的节点复用池。
@@ -765,15 +832,24 @@ TSan 用例里有一个并发压力测试：8 个后台线程各自向 UI 线程
 
 状态声明：`UI_SUBJECT_INT(_INIT)` `UI_SUBJECT_STRING(_INIT)` `UI_SUBJECT_EXTERN`
 
-### 多分辨率
+### 自适应
 
-状态：`ui_screen_w` `ui_screen_h` `ui_screen_class` `ui_screen_landscape`
-`ui_screen_is_wide` `ui_screen_is_narrow`
+视口状态：`ui_viewport_w` `ui_viewport_h` `ui_viewport_class` `ui_viewport_landscape`
+`ui_viewport_is_wide` `ui_viewport_is_narrow`
+
+容器查询：属性 `.query` `.show_from` `.show_upto`；
+函数 `ui_container_query_enable/disable/class/width/context/is_context`
+`ui_size_class_of` `ui_rv_of` `ui_adapt`；宏 `UI_CQ_CLASS` `UI_CQ_WIDTH` `UI_XS/SM/MD/LG`
+
+重建触发：`UI_MATCH(..., .rebuild_when = UI_CQ_CLASS())`
 
 单位：`UI_PCT` `UI_FILL` `UI_CONTENT`（惰性，LVGL 自动重算）；
-`UI_DP` `UI_SP` `UI_VW` `UI_VH` `UI_RV`（建树时求值）
+`UI_PX`（不缩放）；`UI_DP` `UI_SP` `UI_VW` `UI_VH` `UI_RV` `UI_RV_IN` `UI_RV_VP`（建树时求值）
 
-容器：`UI_STACK(.breakpoint=, .reverse=)`；指令：`UI_SHOW_FROM` `UI_SHOW_UPTO`
+缩放：`ui_responsive_set_design_width` `ui_responsive_set_ui_scale(_from_dpi)`
+`ui_responsive_set_text_scale` `ui_responsive_set_breakpoints`
+
+容器：`UI_STACK(.breakpoint=, .reverse=)`
 
 配置：`ui_responsive_init` `ui_responsive_deinit` `ui_responsive_set_breakpoints`
 `ui_responsive_set_design_width` `ui_responsive_set_scale`

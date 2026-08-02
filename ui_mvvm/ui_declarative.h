@@ -162,6 +162,16 @@ typedef void (*ui_init_cb_t)(lv_obj_t * obj, void * user_data);
     lv_subject_t *      style_when;                                                        \
     lv_subject_t *      style_if;                                                          \
     int32_t             style_if_eq;                                                       \
+    /* --- 容器查询（见 ui_responsive.h） --- */                                            \
+    /** 1 = 让这个容器成为**容器查询上下文**：它的子孙用 `UI_RV()` / `UI_CQ_CLASS()` /       \
+     *  `.show_from` 时，参照的是这个盒子有多宽，而不是屏幕有多宽。                          \
+     *  @note 宽度必须是确定的（不能是 `UI_CONTENT`），否则就是循环依赖。 */                  \
+    uint8_t             query;                                                             \
+    /** 就近容器达到该档位及以上才显示，写 `UI_XS`/`UI_SM`/`UI_MD`/`UI_LG`。                 \
+     *  实时生效，不需要重建。0 = 不限制。 */                                                \
+    uint8_t             show_from;                                                         \
+    /** 就近容器在该档位及以下才显示。0 = 不限制 */                                          \
+    uint8_t             show_upto;                                                         \
     lv_obj_t **         ref;          /**< 逃生舱：把句柄写回给调用方 */                       \
     ui_init_cb_t        init;         /**< 创建后回调 */                                      \
     void *              init_ud;
@@ -190,6 +200,8 @@ typedef struct {
         .disable_if = (p)->disable_if, .disable_if_eq = (p)->disable_if_eq, \
         .style_on = (p)->style_on, .style_when = (p)->style_when,   \
         .style_if = (p)->style_if, .style_if_eq = (p)->style_if_eq, \
+        .query = (p)->query,                                    \
+        .show_from = (p)->show_from, .show_upto = (p)->show_upto, \
         .ref = (p)->ref, .init = (p)->init, .init_ud = (p)->init_ud })
 
 /** 容器（Flex / 自由定位）属性 */

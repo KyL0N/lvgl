@@ -279,6 +279,30 @@ int main(int argc, char ** argv)
     pump(300);
     shoot(disp, 1280, 720, "11-datetime-picker-light");
 
+    /* 容器查询：同一个应用、同一块屏幕，三个宽度不同的窗口。
+     * 字号、留白、次要元素显不显示，各自按**自己有多宽**来定 ——
+     * 屏幕从头到尾都是 1280（LG 档），一次都没动过 */
+    lv_subject_set_int(&desk_appearance, DESK_APPEARANCE_DARK);
+    desk_wm_close_all();
+    /* 第 8 幕把布局切成了四宫格，那会把下面这几个窗口按格子铺开，
+     * 宽度就不是这里设的了 —— 先切回自由浮动 */
+    desk_wm_set_layout(DESK_LAYOUT_FLOATING);
+    pump(300);
+    /* 三个宽度分别落在 MD / SM / XS 三档，字号和留白应当逐档收紧 */
+    const lv_area_t cq_frames[] = {
+        {  40,  50,  40 + 820 - 1,  50 + 250 - 1 },
+        {  40, 320,  40 + 520 - 1, 320 + 250 - 1 },
+        { 600, 320, 600 + 260 - 1, 320 + 250 - 1 },
+    };
+    for(unsigned i = 0; i < sizeof(cq_frames) / sizeof(cq_frames[0]); i++) {
+        int32_t id = desk_wm_spawn(DESK_APP_SYSTEM);
+        if(id < 0) continue;
+        lv_area_t f = cq_frames[i];
+        desk_wm_set_frame(id, &f);
+    }
+    pump(600);
+    shoot(disp, 1280, 720, "12-container-queries");
+
     printf("\nweather state=%d  temp=%d  markets=%d loaded\n",
            (int)lv_subject_get_int(&desk_weather_state),
            (int)lv_subject_get_int(&desk_weather_temp),

@@ -33,6 +33,8 @@ static void rebuild_styles(void);
 static void rebuild_widget_styles(void);
 static void refresh_tree(lv_obj_t * obj);
 static void style_set_surface(lv_style_t * s, desk_color_role_t bg, int32_t radius);
+static const lv_font_t * font_of(bool big, desk_font_role_t role);
+static bool density_is_regular(ui_size_class_t cls);
 static void theme_apply_cb(lv_theme_t * th, lv_obj_t * obj);
 static void install_theme(void);
 
@@ -135,7 +137,7 @@ void desk_theme_init(void)
      * 屏幕档位也订阅，是因为字号在样式里 —— 换了档位字号得跟着换。 */
     appearance_obs = lv_subject_add_observer(&desk_appearance, appearance_observer_cb, NULL);
     accent_obs     = lv_subject_add_observer(&desk_accent, appearance_observer_cb, NULL);
-    screen_obs     = lv_subject_add_observer(&ui_screen_class, appearance_observer_cb, NULL);
+    screen_obs     = lv_subject_add_observer(&ui_viewport_class, appearance_observer_cb, NULL);
 }
 
 void desk_theme_deinit(void)
@@ -203,10 +205,49 @@ void desk_style_add(lv_obj_t * obj, desk_style_role_t role, lv_style_selector_t 
     lv_obj_add_style(obj, &styles[role], selector);
 }
 
+/**
+ * 排版密度只有两档，分界在 SM|MD 之间（默认 768px）。
+ * 窗口宽度进不了 LG，用 LG 当分界的话窗口内容永远是紧凑的，
+ * 那等于没有容器查询。
+ */
+static bool density_is_regular(ui_size_class_t cls)
+{
+    return cls >= UI_SIZE_MD;
+}
+
 const lv_font_t * desk_font(desk_font_role_t role)
 {
-    bool big = ui_screen_get_class() >= UI_SCREEN_LG;
+    return font_of(density_is_regular(ui_viewport_get_class()), role);
+}
 
+const lv_font_t * desk_font_in(const lv_obj_t * obj, desk_font_role_t role)
+{
+    return font_of(density_is_regular(ui_size_class_of(obj)), role);
+}
+
+const lv_style_t * desk_style_in(const lv_obj_t * obj, desk_style_role_t role)
+{
+    if(!density_is_regular(ui_size_class_of(obj))) {
+        switch(role) {
+            case DESK_STYLE_LABEL:
+                role = DESK_STYLE_LABEL_COMPACT;
+                break;
+            case DESK_STYLE_LABEL_SECONDARY:
+                role = DESK_STYLE_LABEL_SECONDARY_COMPACT;
+                break;
+            case DESK_STYLE_LABEL_TERTIARY:
+                role = DESK_STYLE_LABEL_TERTIARY_COMPACT;
+                break;
+            default:
+                /* 其余角色只有颜色和形状，没有排版，紧凑与否都一样 */
+                break;
+        }
+    }
+    return desk_style(role);
+}
+
+static const lv_font_t * font_of(bool big, desk_font_role_t role)
+{
     switch(role) {
         case DESK_FONT_LARGE_TITLE:
             return big ? &lv_font_montserrat_28 : &lv_font_montserrat_22;
@@ -248,7 +289,7 @@ static void style_set_surface(lv_style_t * s, desk_color_role_t bg, int32_t radi
     ui_color_t c = desk_color(bg);
     lv_style_set_bg_color(s, ui_color(c));
     lv_style_set_bg_opa(s, ui_color_opa(c));
-    lv_style_set_radius(s, ui_sp(radius));
+    lv_style_set_radius(s, ui_dp(radius));
     lv_style_set_border_width(s, 0);
 }
 
@@ -307,16 +348,16 @@ static void rebuild_styles(void)
     lv_style_set_border_color(s, ui_color(desk_color(DESK_COLOR_SEPARATOR)));
     lv_style_set_shadow_color(s, lv_color_black());
     lv_style_set_shadow_opa(s, LV_OPA_40);
-    lv_style_set_shadow_width(s, ui_sp(10));
-    lv_style_set_shadow_offset_y(s, ui_sp(3));
+    lv_style_set_shadow_width(s, ui_dp(10));
+    lv_style_set_shadow_offset_y(s, ui_dp(3));
     /* 圆角要裁到子控件，否则标题栏的方角会露在窗口圆角外面 */
     lv_style_set_clip_corner(s, true);
 
     /* ---- 窗口：聚焦。macOS 里主窗口的阴影明显更重，这是最主要的层级线索 ---- */
     s = &styles[DESK_STYLE_WINDOW_ACTIVE];
     lv_style_set_shadow_opa(s, LV_OPA_70);
-    lv_style_set_shadow_width(s, ui_sp(26));
-    lv_style_set_shadow_offset_y(s, ui_sp(8));
+    lv_style_set_shadow_width(s, ui_dp(26));
+    lv_style_set_shadow_offset_y(s, ui_dp(8));
     lv_style_set_border_color(s, ui_color(accent));
 
     /* ---- 标题栏 ---- */
@@ -349,7 +390,7 @@ static void rebuild_styles(void)
     lv_style_set_border_color(s, ui_color(desk_color(DESK_COLOR_SEPARATOR)));
     lv_style_set_shadow_color(s, lv_color_black());
     lv_style_set_shadow_opa(s, LV_OPA_60);
-    lv_style_set_shadow_width(s, ui_sp(30));
+    lv_style_set_shadow_width(s, ui_dp(30));
     /* 文字色是可继承属性，所以弹窗里的标题和正文不用各自设色就会跟着换 */
     lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
 
@@ -361,7 +402,7 @@ static void rebuild_styles(void)
     s = &styles[DESK_STYLE_CONTROL_ACCENT];
     lv_style_set_bg_color(s, ui_color(accent));
     lv_style_set_bg_opa(s, LV_OPA_COVER);
-    lv_style_set_radius(s, ui_sp(DESK_RADIUS_CONTROL));
+    lv_style_set_radius(s, ui_dp(DESK_RADIUS_CONTROL));
     lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_ON_ACCENT)));
 
     /* ---- 贴边预览：强调色的半透明矩形 ---- */
@@ -371,7 +412,7 @@ static void rebuild_styles(void)
     lv_style_set_border_color(s, ui_color(accent));
     lv_style_set_border_width(s, 2);
     lv_style_set_border_opa(s, LV_OPA_COVER);
-    lv_style_set_radius(s, ui_sp(DESK_SPACE_SM));
+    lv_style_set_radius(s, ui_dp(DESK_SPACE_SM));
 
     /* ---- 文字三级。**字号也在这里**，所以调用点写一个 `.style` 就够了 ----
      * 层级本来就是"颜色 + 字号"共同表达的一件事，拆成两个属性去写，
@@ -387,6 +428,22 @@ static void rebuild_styles(void)
     s = &styles[DESK_STYLE_LABEL_TERTIARY];
     lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL_TERTIARY)));
     lv_style_set_text_font(s, desk_font(DESK_FONT_FOOTNOTE));
+
+    /* 同样三级的紧凑版。颜色一字不差，只有字号小一档 —— 窄容器里的内容
+     * 走 desk_style_in() 会自动换到这三个。
+     * 只给"带排版"的角色做变体：其余角色只有颜色和形状，紧凑与否都一样，
+     * 全套复制一份纯属浪费内存 */
+    s = &styles[DESK_STYLE_LABEL_COMPACT];
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
+    lv_style_set_text_font(s, font_of(false, DESK_FONT_BODY));
+
+    s = &styles[DESK_STYLE_LABEL_SECONDARY_COMPACT];
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL_SECONDARY)));
+    lv_style_set_text_font(s, font_of(false, DESK_FONT_CALLOUT));
+
+    s = &styles[DESK_STYLE_LABEL_TERTIARY_COMPACT];
+    lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL_TERTIARY)));
+    lv_style_set_text_font(s, font_of(false, DESK_FONT_FOOTNOTE));
 
     /* ---- 交通灯。默认态全灰，聚焦时（LV_STATE_USER_1）才亮出三色 ---- */
     s = &styles[DESK_STYLE_LIGHT_INACTIVE];
@@ -420,7 +477,7 @@ static void rebuild_styles(void)
     lv_style_set_border_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
     lv_style_set_border_width(s, 2);
     lv_style_set_border_opa(s, LV_OPA_COVER);
-    lv_style_set_pad_all(s, ui_sp(2));
+    lv_style_set_pad_all(s, ui_dp(2));
 
     rebuild_widget_styles();
 
@@ -471,8 +528,8 @@ static void rebuild_widget_styles(void)
     /* 内边距要设，且要小：28px 高的按钮上下各留 3 才装得下 14 号字的行高。
      * 内边距和 min_height 的区别在于它只往里缩，不强迫控件长大，
      * 所以 12x12 的交通灯配 `.pad = UI_ZERO` 依然是 12x12 */
-    lv_style_set_pad_hor(s, ui_sp(DESK_SPACE_MD));
-    lv_style_set_pad_ver(s, ui_sp(3));
+    lv_style_set_pad_hor(s, ui_dp(DESK_SPACE_MD));
+    lv_style_set_pad_ver(s, ui_dp(3));
 
     /* 按下去是压暗一点，不是换个颜色 */
     s = &styles[DESK_STYLE_W_BUTTON_PRESSED];
@@ -491,9 +548,9 @@ static void rebuild_widget_styles(void)
     lv_style_set_border_width(s, 0);
     lv_style_set_shadow_color(s, lv_color_black());
     lv_style_set_shadow_opa(s, LV_OPA_30);
-    lv_style_set_shadow_width(s, ui_sp(4));
-    lv_style_set_shadow_offset_y(s, ui_sp(1));
-    lv_style_set_pad_all(s, ui_sp(2));
+    lv_style_set_shadow_width(s, ui_dp(4));
+    lv_style_set_shadow_offset_y(s, ui_dp(1));
+    lv_style_set_pad_all(s, ui_dp(2));
 
     /* ---- 槽与填充 ---- */
     s = &styles[DESK_STYLE_W_TRACK];
@@ -514,14 +571,14 @@ static void rebuild_widget_styles(void)
     lv_style_set_border_width(s, 1);
     lv_style_set_border_color(s, ui_color(desk_color(DESK_COLOR_SEPARATOR)));
     lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
-    lv_style_set_pad_all(s, ui_sp(DESK_SPACE_SM));
+    lv_style_set_pad_all(s, ui_dp(DESK_SPACE_SM));
 
     s = &styles[DESK_STYLE_W_FIELD_FOCUSED];
     lv_style_set_border_color(s, ui_color(accent));
     lv_style_set_border_width(s, 2);
     lv_style_set_outline_color(s, ui_color(accent));
     lv_style_set_outline_opa(s, LV_OPA_30);
-    lv_style_set_outline_width(s, ui_sp(3));
+    lv_style_set_outline_width(s, ui_dp(3));
 
     /* ---- 滚轮选中行 ----
      * LVGL 默认拿主色把那一行整条填满。macOS 的日期滚轮不是这样：
@@ -531,7 +588,7 @@ static void rebuild_widget_styles(void)
     lv_style_set_bg_color(s, ui_color(desk_color(DESK_COLOR_CONTROL_BG)));
     lv_style_set_bg_opa(s, LV_OPA_COVER);
     lv_style_set_text_color(s, ui_color(desk_color(DESK_COLOR_LABEL)));
-    lv_style_set_radius(s, ui_sp(DESK_RADIUS_CONTROL));
+    lv_style_set_radius(s, ui_dp(DESK_RADIUS_CONTROL));
     lv_style_set_border_width(s, 0);
 
     /* ---- 日历格子 ----
@@ -560,10 +617,10 @@ static void rebuild_widget_styles(void)
     lv_style_set_bg_color(s, ui_color(desk_color(DESK_COLOR_LABEL_TERTIARY)));
     lv_style_set_bg_opa(s, LV_OPA_60);
     lv_style_set_radius(s, LV_RADIUS_CIRCLE);
-    lv_style_set_width(s, ui_sp(5));
-    lv_style_set_pad_right(s, ui_sp(2));
-    lv_style_set_pad_top(s, ui_sp(2));
-    lv_style_set_pad_bottom(s, ui_sp(2));
+    lv_style_set_width(s, ui_dp(5));
+    lv_style_set_pad_right(s, ui_dp(2));
+    lv_style_set_pad_top(s, ui_dp(2));
+    lv_style_set_pad_bottom(s, ui_dp(2));
     lv_style_set_border_width(s, 0);
     lv_style_set_shadow_width(s, 0);
 }

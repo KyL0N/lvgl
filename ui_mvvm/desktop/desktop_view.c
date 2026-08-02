@@ -45,7 +45,7 @@ static void on_quit_confirmed(lv_event_t * e);
 
 /**
  * 工作区 = 屏幕挖掉菜单栏和 Dock。
- * 挂在 `ui_screen_h` 上，所以旋转、改分辨率都会自动重算，
+ * 挂在 `ui_viewport_h` 上，所以旋转、改分辨率都会自动重算，
  * 剩下的（把窗口钳回可视区、把最大化的窗口重新铺开）由 desk_wm 负责。
  */
 static void workarea_observer_cb(lv_observer_t * observer, lv_subject_t * subject)
@@ -57,9 +57,9 @@ static void workarea_observer_cb(lv_observer_t * observer, lv_subject_t * subjec
     if(!desk_wm_view_get_area(&layer)) return;
 
     lv_area_t wa = layer;
-    wa.y1 += ui_sp(DESK_H_MENUBAR);
-    wa.y2 -= ui_sp(DESK_H_DOCK) + ui_sp(DESK_SPACE_LG);
-    if(lv_area_get_height(&wa) < ui_sp(DESK_WIN_MIN_H)) wa.y2 = wa.y1 + ui_sp(DESK_WIN_MIN_H) - 1;
+    wa.y1 += ui_dp(DESK_H_MENUBAR);
+    wa.y2 -= ui_dp(DESK_H_DOCK) + ui_dp(DESK_SPACE_LG);
+    if(lv_area_get_height(&wa) < ui_dp(DESK_WIN_MIN_H)) wa.y2 = wa.y1 + ui_dp(DESK_WIN_MIN_H) - 1;
 
     desk_wm_set_workarea(&wa);
 }
@@ -74,9 +74,9 @@ UI_PROPS(LauncherTile) {
 
 static UI_COMPONENT(LauncherTile)
 {
-    UI_VBOX(.w = UI_SP(88), .gap = UI_SP(DESK_SPACE_XS), .cross_align = LV_FLEX_ALIGN_CENTER) {
-        UI_BUTTON(.text = desk_app_icon(props.app), .w = UI_SP(DESK_D_LAUNCH_ICON),
-                  .h = UI_SP(DESK_D_LAUNCH_ICON), .radius = UI_SP(DESK_RADIUS_TILE),
+    UI_VBOX(.w = UI_DP(88), .gap = UI_DP(DESK_SPACE_XS), .cross_align = LV_FLEX_ALIGN_CENTER) {
+        UI_BUTTON(.text = desk_app_icon(props.app), .w = UI_DP(DESK_D_LAUNCH_ICON),
+                  .h = UI_DP(DESK_D_LAUNCH_ICON), .radius = UI_DP(DESK_RADIUS_TILE),
                   .style = desk_style(DESK_STYLE_DOCK_ICON),
                   .on_click = on_launch_clicked, .user_data = (void *)(uintptr_t)props.app);
         UI_LABEL(.text = desk_app_name(props.app), .style = desk_style(DESK_STYLE_LABEL));
@@ -85,9 +85,9 @@ static UI_COMPONENT(LauncherTile)
 
 static UI_FRAGMENT(launcher_dialog)
 {
-    UI_DIALOG(.title = "All apps", .max_w = UI_SP(420),
+    UI_DIALOG(.title = "All apps", .max_w = UI_DP(420),
               .style = desk_style(DESK_STYLE_POPOVER)) {
-        UI_HBOX(.gap = UI_SP(DESK_SPACE_SM), .wrap = 1, .main_align = LV_FLEX_ALIGN_CENTER) {
+        UI_HBOX(.gap = UI_DP(DESK_SPACE_SM), .wrap = 1, .main_align = LV_FLEX_ALIGN_CENTER) {
             UI_USE(LauncherTile, .app = DESK_APP_WEATHER);
             UI_USE(LauncherTile, .app = DESK_APP_MARKETS);
             UI_USE(LauncherTile, .app = DESK_APP_SYSTEM);
@@ -139,7 +139,7 @@ void desktop_create(lv_obj_t * parent)
 
         if(root) {
             /* 屏幕尺寸即状态：高度一变，工作区跟着变，窗口自己归位 */
-            lv_subject_add_observer_obj(&ui_screen_h, workarea_observer_cb, root, NULL);
+            lv_subject_add_observer_obj(&ui_viewport_h, workarea_observer_cb, root, NULL);
         }
     }
 

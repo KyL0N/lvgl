@@ -7,6 +7,9 @@
  *********************/
 
 #include "ui_declarative.h"
+/* `.query` / `.show_from` 要用容器查询。ui_responsive.h 反过来包含本文件的头，
+ * 但那是头文件之间的单向依赖，这里在 .c 里引它不构成环 */
+#include "ui_responsive.h"
 
 /*********************
  *      DEFINES
@@ -109,6 +112,27 @@ void ui_apply_common(lv_obj_t * obj, const UI_Common * c)
     }
     else if(c->style_on) {
         LV_LOG_WARN("ui: .style_on given without .style_when / .style_if; it will never apply");
+    }
+
+    /* 容器查询。`.query` 要在 `.w` 之后办：注册时会量一次内容宽度当初值 */
+    if(c->query) ui_container_query_enable(obj);
+
+    /* `.show_from` / `.show_upto` 问的是**父链**上最近的上下文，不含自己 ——
+     * 自己也算的话，一个 `.query = 1, .show_upto = ...` 的容器就成了
+     * "我显不显示取决于我有多宽"。CSS 的 @container 也是只往祖先找。 */
+    if(c->show_from || c->show_upto) {
+        lv_subject_t * cls = ui_container_query_class(lv_obj_get_parent(obj));
+        if(cls == NULL) {
+            LV_LOG_WARN("ui: .show_from/.show_upto used before ui_responsive_init()");
+        }
+        else {
+            if(c->show_from) {
+                lv_obj_bind_flag_if_lt(obj, cls, LV_OBJ_FLAG_HIDDEN, (int32_t)c->show_from - 1);
+            }
+            if(c->show_upto) {
+                lv_obj_bind_flag_if_gt(obj, cls, LV_OBJ_FLAG_HIDDEN, (int32_t)c->show_upto - 1);
+            }
+        }
     }
 #endif
 

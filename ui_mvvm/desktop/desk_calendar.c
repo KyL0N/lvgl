@@ -76,8 +76,8 @@ UI_WIDGET_CREATE(Calendar)
     lv_obj_set_style_bg_opa(mx, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(mx, 0, 0);
     lv_obj_set_style_pad_all(mx, 0, 0);
-    lv_obj_set_style_pad_row(mx, ui_sp(2), 0);
-    lv_obj_set_style_pad_column(mx, ui_sp(2), 0);
+    lv_obj_set_style_pad_row(mx, ui_dp(2), 0);
+    lv_obj_set_style_pad_column(mx, ui_dp(2), 0);
 
     /* 格子的样子全部走主题的共享样式。用 desk_color() 设局部样式的话，
      * 那是建树那一刻的快照 —— 换成浅色外观就成了"白底上的浅灰字" */

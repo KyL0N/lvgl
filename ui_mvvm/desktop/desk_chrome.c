@@ -66,8 +66,8 @@ void desk_chrome_menubar(lv_obj_t * ui_parent)
     UI_COMPUTED(&focus_title_cmp, &focus_title, compute_focus_title, &desk_wm_focused);
     focus_title_ready = true;
 
-    UI_HBOX(.ref = &bar, .w = UI_FILL, .h = UI_SP(DESK_H_MENUBAR), .pad_x = UI_SP(DESK_SPACE_MD),
-            .pad_y = UI_ZERO, .gap = UI_SP(DESK_SPACE_LG), .style = desk_style(DESK_STYLE_MENUBAR),
+    UI_HBOX(.ref = &bar, .w = UI_FILL, .h = UI_DP(DESK_H_MENUBAR), .pad_x = UI_DP(DESK_SPACE_MD),
+            .pad_y = UI_ZERO, .gap = UI_DP(DESK_SPACE_LG), .style = desk_style(DESK_STYLE_MENUBAR),
             .align = LV_ALIGN_TOP_MID, .cross_align = LV_FLEX_ALIGN_CENTER) {
 
         UI_LABEL(.text = LV_SYMBOL_HOME, .style = desk_style(DESK_STYLE_LABEL));
@@ -91,28 +91,28 @@ void desk_chrome_dock(lv_obj_t * ui_parent)
 
     lv_memzero(dock_slots, sizeof(dock_slots));
 
-    UI_HBOX(.ref = &dock, .w = UI_CONTENT, .h = UI_SP(DESK_H_DOCK), .pad_x = UI_SP(DESK_SPACE_SM),
-            .pad_y = UI_SP(DESK_SPACE_XS), .gap = UI_SP(DESK_SPACE_XS + 2),
+    UI_HBOX(.ref = &dock, .w = UI_CONTENT, .h = UI_DP(DESK_H_DOCK), .pad_x = UI_DP(DESK_SPACE_SM),
+            .pad_y = UI_DP(DESK_SPACE_XS), .gap = UI_DP(DESK_SPACE_XS + 2),
             .style = desk_style(DESK_STYLE_DOCK),
-            .align = LV_ALIGN_BOTTOM_MID, .y = -UI_SP(DESK_SPACE_SM),
+            .align = LV_ALIGN_BOTTOM_MID, .y = -UI_DP(DESK_SPACE_SM),
             .cross_align = LV_FLEX_ALIGN_CENTER) {
 
         for(int32_t app = 1; app <= DESK_APP_MAX; app++) {
             lv_obj_t * icon = NULL;
 
-            UI_VBOX(.w = UI_SP(DESK_W_DOCK_SLOT), .h = UI_CONTENT, .pad = UI_ZERO,
-                    .gap = UI_SP(DESK_SPACE_XS - 1), .transparent = 1,
+            UI_VBOX(.w = UI_DP(DESK_W_DOCK_SLOT), .h = UI_CONTENT, .pad = UI_ZERO,
+                    .gap = UI_DP(DESK_SPACE_XS - 1), .transparent = 1,
                     .cross_align = LV_FLEX_ALIGN_CENTER) {
 
                 UI_BUTTON(.ref = &icon, .text = desk_app_icon((desk_app_t)app),
-                          .w = UI_SP(DESK_D_DOCK_ICON), .h = UI_SP(DESK_D_DOCK_ICON),
+                          .w = UI_DP(DESK_D_DOCK_ICON), .h = UI_DP(DESK_D_DOCK_ICON),
                           .pad = UI_ZERO,   /* 图标字形比 46 宽，留内边距就会被裁 */
                           .style = desk_style(DESK_STYLE_DOCK_ICON),
                           .on_click = on_dock_clicked, .user_data = (void *)(uintptr_t)app);
 
                 /* 运行指示点绑的是 WM 的派生状态，Dock 自己不数窗口 */
-                UI_BOX(.w = UI_SP(DESK_SPACE_XS), .h = UI_SP(DESK_SPACE_XS),
-                       .radius = UI_SP(DESK_SPACE_XS / 2), .bg = desk_color(DESK_COLOR_LABEL),
+                UI_BOX(.w = UI_DP(DESK_SPACE_XS), .h = UI_DP(DESK_SPACE_XS),
+                       .radius = UI_DP(DESK_SPACE_XS / 2), .bg = desk_color(DESK_COLOR_LABEL),
                        .show_when = desk_wm_app_running_subject((desk_app_t)app));
             }
 
@@ -122,8 +122,8 @@ void desk_chrome_dock(lv_obj_t * ui_parent)
             /* hover 放大。没有 LV_STATE_HOVERED 这种状态位，只能自己收 hover 事件 */
             lv_obj_add_event_cb(icon, dock_hover_cb, LV_EVENT_HOVER_OVER, NULL);
             lv_obj_add_event_cb(icon, dock_hover_cb, LV_EVENT_HOVER_LEAVE, NULL);
-            lv_obj_set_style_transform_pivot_x(icon, UI_SP(DESK_D_DOCK_ICON) / 2, 0);
-            lv_obj_set_style_transform_pivot_y(icon, UI_SP(DESK_D_DOCK_ICON), 0);
+            lv_obj_set_style_transform_pivot_x(icon, UI_DP(DESK_D_DOCK_ICON) / 2, 0);
+            lv_obj_set_style_transform_pivot_y(icon, UI_DP(DESK_D_DOCK_ICON), 0);
         }
     }
 

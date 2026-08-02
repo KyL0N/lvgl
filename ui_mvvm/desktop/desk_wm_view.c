@@ -156,6 +156,28 @@ bool desk_wm_view_get_area(lv_area_t * out)
  * 建壳
  *--------------------------------*/
 
+/**
+ * 内容区的留白随窗口宽度走。窄窗口再按 12px 留白，可用宽度会被吃掉一大截。
+ * 走 ui_adapt 而不是 `.pad = UI_RV(...)`：后者在建树那一刻求值，之后窗口
+ * 怎么缩都不会再变，而这里是容器**自己的**属性，重建子树也覆盖不到。
+ */
+static void content_density_cb(lv_obj_t * obj, ui_size_class_t cls, void * user_data)
+{
+    LV_UNUSED(cls);
+    LV_UNUSED(user_data);
+
+    lv_obj_set_style_pad_all(obj, UI_DP(ui_rv_of(obj, DESK_SPACE_XS, DESK_SPACE_SM,
+                                                 DESK_SPACE_MD, DESK_SPACE_MD)), 0);
+
+    /* 正文字号也跟着走。设成局部样式而不是换 `.style`：局部样式优先级高于
+     * 共享样式，一句就盖住 DESK_STYLE_LABEL 里的字号，颜色照旧从共享样式来 */
+    lv_obj_set_style_text_font(obj, desk_font_in(obj, DESK_FONT_BODY), 0);
+    int32_t gap = UI_DP(ui_rv_of(obj, DESK_SPACE_XS, DESK_SPACE_XS,
+                                 DESK_SPACE_SM, DESK_SPACE_SM));
+    lv_obj_set_style_pad_row(obj, gap, 0);
+    lv_obj_set_style_pad_column(obj, gap, 0);
+}
+
 static void build_shell(lv_obj_t * ui_parent, int32_t id)
 {
     win_view_t * vw = &views[id];
@@ -166,20 +188,24 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
      * 状态位、绑定、样式挂载都由 DSL 处理，下面不再有任何"记得同步"的代码 */
     lv_subject_t * focus = desk_wm_focus_subject(id);
 
-    UI_VBOX(.ref = &vw->shell, .pad = UI_ZERO, .gap = UI_ZERO,
+    /* `.query = 1`：窗口是它内容的**容器查询上下文**。窗口里的东西按窗口有多宽
+     * 排版，而不是按屏幕有多宽 —— 一个 190px 宽的窗口开在 4K 屏上也该是紧凑排版。
+     * 窗口的宽度由 apply_frame() 直接设定，是确定值，不是 UI_CONTENT，
+     * 所以不会有"容器看子项、子项看容器"的循环 */
+    UI_VBOX(.ref = &vw->shell, .pad = UI_ZERO, .gap = UI_ZERO, .query = 1,
             .style = desk_style(DESK_STYLE_WINDOW), .hidden = 1, .no_scroll = 1,
             .style_on = desk_style(DESK_STYLE_WINDOW_ACTIVE), .style_when = focus) {
 
         /* 固定高度的横条只留左右内边距：28px 高再上下各留 12，内容区就只剩 4px，
          * 文字和交通灯都会溢出（然后被滚动条如实地报告出来） */
-        UI_HBOX(.ref = &titlebar, .h = UI_SP(DESK_H_TITLEBAR), .pad_x = UI_SP(DESK_SPACE_MD),
-                .pad_y = UI_ZERO, .gap = UI_SP(DESK_SPACE_SM),
+        UI_HBOX(.ref = &titlebar, .h = UI_DP(DESK_H_TITLEBAR), .pad_x = UI_DP(DESK_SPACE_MD),
+                .pad_y = UI_ZERO, .gap = UI_DP(DESK_SPACE_SM),
                 .style = desk_style(DESK_STYLE_TITLEBAR),
                 .cross_align = LV_FLEX_ALIGN_CENTER, .clickable = 1,
                 .style_on = desk_style(DESK_STYLE_TITLEBAR_ACTIVE), .style_when = focus) {
 
             UI_HBOX(.ref = &vw->lights, .w = UI_CONTENT, .h = UI_CONTENT, .pad = UI_ZERO,
-                    .gap = UI_SP(DESK_GAP_LIGHT), .transparent = 1,
+                    .gap = UI_DP(DESK_GAP_LIGHT), .transparent = 1,
                     .cross_align = LV_FLEX_ALIGN_CENTER) {
                 add_light(ui_parent, id, DESK_STYLE_LIGHT_CLOSE, "x", light_close_cb);
                 add_light(ui_parent, id, DESK_STYLE_LIGHT_MIN,   "-", light_min_cb);
@@ -190,16 +216,23 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
             UI_LABEL(.bind = desk_wm_title_subject(id), .grow = 1,
                      .text_align = LV_TEXT_ALIGN_CENTER,
                      .style = desk_style(DESK_STYLE_LABEL_SECONDARY));
-            UI_SPACER(.w = UI_SP(DESK_D_LIGHT * 3 + DESK_GAP_LIGHT * 2));
+            UI_SPACER(.w = UI_DP(DESK_D_LIGHT * 3 + DESK_GAP_LIGHT * 2));
         }
 
-        UI_VBOX(.ref = &content, .grow = 1, .w = UI_FILL, .pad = UI_SP(DESK_SPACE_MD),
-                .gap = UI_SP(DESK_SPACE_SM), .transparent = 1, .scrollable = 1,
-                .style = desk_style(DESK_STYLE_LABEL)) {
+        /* 内边距由 content_density_cb 按窗口档位实时改，所以这里不写 `.pad`。
+         * 它是**容器自己的**属性，重建子树管不着 —— 重建的是孩子，它自己还在 */
+        UI_VBOX(.ref = &content, .grow = 1, .w = UI_FILL,
+                .transparent = 1, .scrollable = 1,
+                .style = desk_style_in(ui_parent, DESK_STYLE_LABEL)) {
 
             /* 窗口装什么应用是状态，不是构造参数：换了应用内容自己会重建。
-             * 一个应用开两个窗口时，这里就是两棵独立的子树 */
-            UI_MATCH(desk_wm_app_subject(id), .w = UI_FILL, .h = UI_CONTENT) {
+             * 一个应用开两个窗口时，这里就是两棵独立的子树。
+             *
+             * `.rebuild_when` 挂的是窗口自己的容器档位：把窗口拖窄到跨过断点，
+             * 这棵内容子树会按新档位重建一遍（字号、间距、次要元素显不显示都跟着变）。
+             * 重建代价很低 —— 内容全是 subject 绑出来的，视图里没有状态。 */
+            UI_MATCH(desk_wm_app_subject(id), .rebuild_when = UI_CQ_CLASS(),
+                     .w = UI_FILL, .h = UI_CONTENT) {
                 UI_CASE(DESK_APP_WEATHER,  desk_app_weather)
                 UI_CASE(DESK_APP_MARKETS,  desk_app_markets)
                 UI_CASE(DESK_APP_SYSTEM,   desk_app_system)
@@ -221,13 +254,15 @@ static void build_shell(lv_obj_t * ui_parent, int32_t id)
     lv_obj_add_flag(content, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(content, titlebar_event_cb, LV_EVENT_PRESSED, PACK(id, 0xF));
 
+    ui_adapt(content, content_density_cb, NULL);
+
     if(vw->lights) {
         lv_obj_add_event_cb(vw->lights, lights_hover_cb, LV_EVENT_HOVER_OVER, NULL);
         lv_obj_add_event_cb(vw->lights, lights_hover_cb, LV_EVENT_HOVER_LEAVE, NULL);
     }
 
     /* 八向缩放热区。没有光标形状可切，就靠 hover 时的一点高亮提示 */
-    int32_t g = UI_SP(DESK_GRIP);
+    int32_t g = UI_DP(DESK_GRIP);
     add_grip(vw->shell, id, GRIP_L,           LV_ALIGN_LEFT_MID,     g, UI_FILL);
     add_grip(vw->shell, id, GRIP_R,           LV_ALIGN_RIGHT_MID,    g, UI_FILL);
     add_grip(vw->shell, id, GRIP_T,           LV_ALIGN_TOP_MID,      UI_FILL, g);
@@ -249,7 +284,7 @@ static void add_light(lv_obj_t * ui_parent, int32_t id, desk_style_role_t lit, c
 
     /* 失焦时三个灯一起变灰，这是 macOS 最好认的一个细节。
      * 默认态是灰的，亮色只在聚焦时才套上去 —— 一对属性，没有回调 */
-    UI_BUTTON(.ref = &dot, .w = UI_SP(DESK_D_LIGHT), .h = UI_SP(DESK_D_LIGHT), .pad = UI_ZERO,
+    UI_BUTTON(.ref = &dot, .w = UI_DP(DESK_D_LIGHT), .h = UI_DP(DESK_D_LIGHT), .pad = UI_ZERO,
               .style = desk_style(DESK_STYLE_LIGHT_INACTIVE), .on_click = cb,
               .user_data = PACK(id, 0),
               .style_on = desk_style(lit), .style_when = desk_wm_focus_subject(id));
@@ -627,8 +662,8 @@ static void grip_event_cb(lv_event_t * e)
             lv_indev_get_vect(indev, &v);
             if(v.x == 0 && v.y == 0) return;
 
-            int32_t min_w = ui_sp(DESK_WIN_MIN_W);
-            int32_t min_h = ui_sp(DESK_WIN_MIN_H);
+            int32_t min_w = ui_dp(DESK_WIN_MIN_W);
+            int32_t min_h = ui_dp(DESK_WIN_MIN_H);
 
             /* 拖某条边只动那条边。最小尺寸在这里就挡住，
              * 不然窗口会被拖成负宽度然后左右翻转 */
